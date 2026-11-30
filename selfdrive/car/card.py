@@ -207,7 +207,7 @@ class Car:
         fixed_fingerprint = VINFAST_CAR.VINFAST_VF9.name
         cloudlog.warning(f"No CarPlatformBundle.platform; using default fixed fingerprint {fixed_fingerprint}")
       # VF9: default alpha longitudinal so Experimental mode and OP long are available without dev settings.
-      if fixed_fingerprint in (VINFAST_CAR.VINFAST_VF8.name, VINFAST_CAR.VINFAST_VF8_PLUS.name, getattr(VINFAST_CAR, "VINFAST_VF8_ECO", VINFAST_CAR.VINFAST_VF8).name, VINFAST_CAR.VINFAST_VF9.name) and self.params.get("AlphaLongitudinalEnabled") is None:
+      if fixed_fingerprint in (VINFAST_CAR.VINFAST_VF8.name, VINFAST_CAR.VINFAST_VF8_PLUS.name, VINFAST_CAR.VINFAST_VF8_ECO.name, VINFAST_CAR.VINFAST_VF9.name) and self.params.get("AlphaLongitudinalEnabled") is None:
         self.params.put_bool("AlphaLongitudinalEnabled", True)
       alpha_long_allowed = self.params.get_bool("AlphaLongitudinalEnabled")
 
