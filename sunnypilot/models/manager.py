@@ -10,6 +10,7 @@ import os
 import time
 
 import aiohttp
+from openpilot.common.file_chunker import CHUNK_SIZE
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
@@ -20,6 +21,15 @@ from openpilot.selfdrive.modeld.helpers import chestnut_present
 from openpilot.sunnypilot.models.fetcher import ModelFetcher
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_CHESTNUT, ACTIVE_BUNDLE_QCOM, get_active_bundle, validate_active_bundle, verify_file
 from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL_REF, DEFAULT_MODEL_REF
+
+# aiohttp's default total timeout is 5 minutes. A 45 MB chunk on this link
+# takes about that long, so a stall aborted the bundle, deleted every chunk
+# and the manager started the older default model from zero.
+_DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=180)
+
+# Newest selector-19 chestnut file that is still on Hugging Face.
+# Cinque Terre V3 is newer in the catalog, but its file returns 404.
+_PREFERRED_BIG_MODEL_REF = "37bfa1413edcdc2e8844984b83727c33f81d8f46"
 
 
 class ModelManagerSP:
@@ -65,7 +75,7 @@ class ModelManagerSP:
     """Downloads a file with progress tracking"""
     self._download_start_times[model.fileName] = time.monotonic()
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=_DOWNLOAD_TIMEOUT) as session:
       async with session.get(url) as response:
         response.raise_for_status()
         total_size = int(response.headers.get("content-length", 0))
@@ -95,7 +105,7 @@ class ModelManagerSP:
     manifest_url = get_manifest_path(base_url)
     manifest_path = get_manifest_path(base_path)
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=_DOWNLOAD_TIMEOUT) as session:
       async with session.get(manifest_url) as resp:
         if resp.status == 404:
           raise FileNotFoundError
@@ -107,8 +117,18 @@ class ModelManagerSP:
     for i in range(num_chunks):
       chunk_url = get_chunk_name(base_url, i, num_chunks)
       chunk_path = get_chunk_name(base_path, i, num_chunks)
+      # Full chunks are exactly CHUNK_SIZE. Keep one that already finished so a
+      # timeout does not fetch it again. The last chunk is smaller.
+      if i < num_chunks - 1 and os.path.isfile(chunk_path) and os.path.getsize(chunk_path) == CHUNK_SIZE:
+        progress = min(99, (i + 1) / num_chunks * 100)
+        artifact.downloadProgress.status = custom.ModelManagerSP.DownloadStatus.downloading
+        artifact.downloadProgress.progress = progress
+        artifact.downloadProgress.eta = self._calculate_eta(artifact.fileName, progress)
+        self._sync_artifact_progress(artifact)
+        self._report_status()
+        continue
       chunk_downloaded = 0
-      async with aiohttp.ClientSession() as session:
+      async with aiohttp.ClientSession(timeout=_DOWNLOAD_TIMEOUT) as session:
         async with session.get(chunk_url) as response:
           response.raise_for_status()
           chunk_size = int(response.headers.get("content-length", 0))
@@ -167,7 +187,7 @@ class ModelManagerSP:
     except Exception as e:
       cloudlog.error(f"Error downloading {filename}: {str(e)}")
       for f in [full_path] + [p for p in (os.path.join(destination_path, f) for f in os.listdir(destination_path)) if filename in p]:
-        if os.path.isfile(f):
+        if os.path.isfile(f) and os.path.getsize(f) != CHUNK_SIZE:
           os.remove(f)
       artifact.downloadProgress.status = custom.ModelManagerSP.DownloadStatus.failed
       artifact.downloadProgress.eta = 0
@@ -255,7 +275,9 @@ class ModelManagerSP:
             if match is not None:
               self.params.put("ModelManager_DownloadIndex", int(match.index))
           elif chestnut_present() and get_active_bundle(self.params, chestnut=True) is None:
-            match = next((bundle for bundle in big_models if bundle.ref == DEFAULT_BIG_MODEL_REF), None)
+            match = next((bundle for bundle in big_models if bundle.ref == _PREFERRED_BIG_MODEL_REF), None)
+            if match is None:
+              match = next((bundle for bundle in big_models if bundle.ref == DEFAULT_BIG_MODEL_REF), None)
             if match is not None:
               self.params.put("ModelManager_DownloadIndex", int(match.index))
 
