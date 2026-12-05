@@ -27,9 +27,10 @@ from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL_REF, DEFAUL
 # and the manager started the older default model from zero.
 _DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=180)
 
-# Newest selector-19 chestnut file that is still on Hugging Face.
-# Cinque Terre V3 is newer in the catalog, but its file returns 404.
-_PREFERRED_BIG_MODEL_REF = "37bfa1413edcdc2e8844984b83727c33f81d8f46"
+# Prefer the newest published SPTGPLN1 chestnut build (ETCW, Nov 21).
+# Fall back to Cinque Terre V2 fused (still on HF) if the plain merge did not land.
+_PREFERRED_BIG_MODEL_REF = "f50b5f1923deb9cd553b91dfac8f52ffa9c3420b"
+_FALLBACK_FUSED_BIG_MODEL_REF = "37bfa1413edcdc2e8844984b83727c33f81d8f46"
 
 
 class ModelManagerSP:
@@ -72,33 +73,66 @@ class ModelManagerSP:
     return max(1, int(eta))  # Return at least 1 second if download is ongoing
 
   async def _download_file(self, url: str, path: str, model) -> None:
-    """Downloads a file with progress tracking"""
+    """Downloads a single file with Range resume and progress tracking"""
     self._download_start_times[model.fileName] = time.monotonic()
+    part_path = f"{path}.part"
+    bytes_downloaded = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
+    total_size = 0
 
-    async with aiohttp.ClientSession(timeout=_DOWNLOAD_TIMEOUT) as session:
-      async with session.get(url) as response:
-        response.raise_for_status()
-        total_size = int(response.headers.get("content-length", 0))
-        bytes_downloaded = 0
+    for attempt in range(8):
+      headers = {"Range": f"bytes={bytes_downloaded}-"} if bytes_downloaded > 0 else {}
+      try:
+        async with aiohttp.ClientSession(timeout=_DOWNLOAD_TIMEOUT) as session:
+          async with session.get(url, headers=headers) as response:
+            if response.status == 416:
+              break
+            response.raise_for_status()
+            if response.status == 206:
+              cr = response.headers.get("content-range", "")
+              if "/" in cr:
+                total_size = int(cr.rsplit("/", 1)[1])
+              mode = "ab"
+            else:
+              bytes_downloaded = 0
+              total_size = int(response.headers.get("content-length", 0))
+              mode = "wb"
 
-        with open(path, 'wb') as f:
-          async for chunk in response.content.iter_chunked(self._chunk_size):  # type: bytes
-            f.write(chunk)
-            bytes_downloaded += len(chunk)
+            with open(part_path, mode) as f:
+              async for chunk in response.content.iter_chunked(self._chunk_size):  # type: bytes
+                f.write(chunk)
+                bytes_downloaded += len(chunk)
 
-            if self.params.get("ModelManager_DownloadIndex") is None:
-              raise Exception("Download cancelled")
+                if self.params.get("ModelManager_DownloadIndex") is None:
+                  raise Exception("Download cancelled")
 
-            if total_size > 0:
-              progress = (bytes_downloaded / total_size) * 100
-              model.downloadProgress.status = custom.ModelManagerSP.DownloadStatus.downloading
-              model.downloadProgress.progress = progress
-              model.downloadProgress.eta = self._calculate_eta(model.fileName, progress)
-              self._sync_artifact_progress(model)
-              self._report_status()
+                if total_size > 0:
+                  progress = min(99.9, (bytes_downloaded / total_size) * 100)
+                  model.downloadProgress.status = custom.ModelManagerSP.DownloadStatus.downloading
+                  model.downloadProgress.progress = progress
+                  model.downloadProgress.eta = self._calculate_eta(model.fileName, progress)
+                  self._sync_artifact_progress(model)
+                  self._report_status()
+        if total_size == 0 or bytes_downloaded >= total_size:
+          break
+      except Exception as e:
+        if "Download cancelled" in str(e) or attempt == 7:
+          raise
+        cloudlog.warning(f"Retrying {model.fileName} from byte {bytes_downloaded} ({attempt + 1}/8): {e}")
+        await asyncio.sleep(2)
 
-        # Clean up start time after download completes
-        del self._download_start_times[model.fileName]
+    os.replace(part_path, path)
+    # Remove any stale chunked files for the same filename so open_file_chunked reads the single file
+    parent = os.path.dirname(path)
+    base = os.path.basename(path)
+    for name in os.listdir(parent):
+      if name.startswith(f"{base}.chunk"):
+        try:
+          os.remove(os.path.join(parent, name))
+        except OSError:
+          pass
+
+    # Clean up start time after download completes
+    self._download_start_times.pop(model.fileName, None)
 
   async def _download_chunked(self, base_url: str, base_path: str, artifact) -> None:
     from openpilot.common.file_chunker import get_manifest_path, get_chunk_name
@@ -275,10 +309,16 @@ class ModelManagerSP:
             if match is not None:
               self.params.put("ModelManager_DownloadIndex", int(match.index))
           elif chestnut_present() and get_active_bundle(self.params, chestnut=True) is None:
-            match = next((bundle for bundle in big_models if bundle.ref == _PREFERRED_BIG_MODEL_REF), None)
-            if match is None:
-              match = next((bundle for bundle in big_models if bundle.ref == DEFAULT_BIG_MODEL_REF), None)
+            match = None
+            for ref in (_PREFERRED_BIG_MODEL_REF, _FALLBACK_FUSED_BIG_MODEL_REF, DEFAULT_BIG_MODEL_REF):
+              match = next((bundle for bundle in big_models if bundle.ref == ref), None)
+              if match is not None:
+                break
+            if match is None and big_models:
+              # Newest merged SPTGPLN1 entries keep the highest catalog index.
+              match = max(big_models, key=lambda bundle: int(bundle.index))
             if match is not None:
+              cloudlog.warning(f"auto-selecting chestnut model {match.displayName} ({match.ref[:12]})")
               self.params.put("ModelManager_DownloadIndex", int(match.index))
 
         if (index_to_download := self.params.get("ModelManager_DownloadIndex")) is not None:
