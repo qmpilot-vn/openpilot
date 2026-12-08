@@ -111,25 +111,37 @@ class ModelState(ModelStateBase):
     from tinygrad.tensor import Tensor
     from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
     from openpilot.sunnypilot.modeld_v2.compile_modeld import derive_frame_skip, make_split_input_queues
+    from openpilot.sunnypilot.modeld_v2.plain_artifact import is_plain_artifact, load_plain_model
     from openpilot.common.file_chunker import open_file_chunked
     from openpilot.selfdrive.modeld.helpers import load_oob
 
     cloudlog.warning(f"loading combined pkl: {pkl_path} chestnut={self.chestnut}")
-    try:
+    if is_plain_artifact(pkl_path):
+      dev_map = None if TICI else {'AMD': 'CPU', 'QCOM': 'CPU'}
+      jits = load_plain_model(pkl_path, device_map=dev_map, verify=False)
+    else:
       with open_file_chunked(pkl_path) as f:
-        jits = load_oob(f)
-    except (MemoryError, RuntimeError):
-      raise
-    except Exception:
+        is_oob = f.read(10)[8:10] == b'\x80\x05'
       with open_file_chunked(pkl_path) as f:
-        jits = pickle.load(f)
+        jits = load_oob(f) if is_oob else pickle.load(f)
 
     self.DEV = ('AMD' if self.chestnut else 'QCOM') if TICI else 'CPU'
+    if TICI and 'input_devices' in jits and 'model' in jits['input_devices']:
+      self.DEV = jits['input_devices']['model']
 
     metadata = jits['metadata']
+    self._native = 'input_specs' in jits and 'run' in jits
+    self._fused = 'run_model' in jits
     self._packed = 'run_policy' in jits
     self.WARP_DEV = metadata.get('warp_dev', 'QCOM') if TICI and self._packed else self.DEV
-    if self._packed:
+    nv12_info = get_nv12_info(cam_w, cam_h)
+    self._fused_frame_bytes = nv12_info[0] * (nv12_info[1] + nv12_info[2])
+    if self._native:
+      self._init_native(jits, cam_w, cam_h, nv12_info, bundle)
+      return
+    if self._fused:
+      from openpilot.sunnypilot.modeld_v2.compile_modeld import make_fused_input_queues
+    elif self._packed:
       from openpilot.sunnypilot.modeld_v2.compile_modeld import make_packed_input_queues
 
     if 'model' in metadata:
@@ -141,7 +153,10 @@ class ModelState(ModelStateBase):
       self._vision_input_names = [k for k in model_metadata['input_shapes'] if 'img' in k]
       from openpilot.sunnypilot.modeld_v2.compile_modeld import make_supercombo_input_queues
       frame_skip = derive_frame_skip({}, model_metadata['input_shapes'])
-      if self._packed:
+      if self._fused:
+        self.input_queues, self.numpy_inputs = make_fused_input_queues(
+          model_metadata['input_shapes'], frame_skip, self.DEV, self._fused_frame_bytes, is_supercombo=True)
+      elif self._packed:
         self.input_queues, self.numpy_inputs = make_packed_input_queues(model_metadata['input_shapes'], frame_skip, self.DEV, is_supercombo=True)
       else:
         self.input_queues, self.numpy_inputs = make_supercombo_input_queues(model_metadata['input_shapes'], frame_skip, device=self.DEV)
@@ -157,12 +172,16 @@ class ModelState(ModelStateBase):
       self._policy_slices_list = [metadata[k]['output_slices'] for k in policy_keys]
       self.policy_output_slices = self._policy_slices_list[0]
       self._has_on_policy = any('on' in k.lower() for k in policy_keys)
+      self._on_policy_has_plan = any('plan' in s for k, s in zip(policy_keys, self._policy_slices_list, strict=True) if 'on' in k.lower())
       first_policy_metadata = metadata[policy_keys[0]]
       vision_input_shapes = vision_metadata['input_shapes']
       policy_input_shapes = first_policy_metadata['input_shapes']
       self._vision_input_names = [k for k in vision_input_shapes if 'img' in k]
       frame_skip = derive_frame_skip(vision_input_shapes, policy_input_shapes)
-      if self._packed:
+      if self._fused:
+        self.input_queues, self.numpy_inputs = make_fused_input_queues(
+          {**vision_input_shapes, **policy_input_shapes}, frame_skip, self.DEV, self._fused_frame_bytes)
+      elif self._packed:
         self.input_queues, self.numpy_inputs = make_packed_input_queues({**vision_input_shapes, **policy_input_shapes}, frame_skip, self.DEV)
       else:
         self.input_queues, self.numpy_inputs = make_split_input_queues(vision_input_shapes, policy_input_shapes, frame_skip, device=self.DEV)
@@ -182,8 +201,15 @@ class ModelState(ModelStateBase):
     self.prev_desire = np.zeros(self.constants.DESIRE_LEN, dtype=np.float32)
     self.full_frames: dict = {}
     self._blob_cache: dict = {}
-    nv12_info = get_nv12_info(cam_w, cam_h)
     self.frame_buf_params = dict.fromkeys(self._vision_input_names, nv12_info)
+
+    if self._fused:
+      from tinygrad.device import Device
+      from openpilot.sunnypilot.modeld_v2.compile_modeld import PACKED_POLICY_INPUTS
+      self._run_model = jits['run_model'][(cam_w, cam_h)]
+      self._run_model(**{k: self.input_queues[k] for k in PACKED_POLICY_INPUTS if k in self.input_queues})
+      Device[self.DEV].synchronize()
+      return
 
     road_name = next(k for k in self._vision_input_names if 'big' not in k)
     yuv_size = self.frame_buf_params[road_name][3]
@@ -203,6 +229,106 @@ class ModelState(ModelStateBase):
       frame=Tensor(np.zeros(yuv_size, dtype=np.uint8), device=self.DEV).contiguous().realize(),
       big_frame=Tensor(np.zeros(yuv_size, dtype=np.uint8), device=self.DEV).contiguous().realize())
 
+  def _init_native(self, jits, cam_w, cam_h, nv12_info, bundle):
+    import base64
+    import math
+    from pathlib import Path
+    from tinygrad.device import Buffer, Device
+    from tinygrad.dtype import dtypes
+    from tinygrad.helpers import round_up
+    from tinygrad.tensor import Tensor
+    from tinygrad.uop.ops import UOp
+    from openpilot.sunnypilot.modeld_v2.plain_artifact import load_plain_model
+    from openpilot.sunnypilot.modeld_v2.parse_model_outputs import Parser as CombinedParser
+
+    def _input_view(buffer: Buffer, shape: tuple[int, ...], dtype, offset: int) -> Tensor:
+      view = buffer.view(math.prod(shape), dtype, offset).ensure_allocated()
+      return Tensor(UOp.from_buffer(view)).reshape(shape)
+
+    dev_map = None if TICI else {'AMD': 'CPU', 'QCOM': 'CPU'}
+    self.DEV = jits['input_specs']['new_img'][2] if TICI else 'CPU'
+    self.WARP_DEV = self.DEV
+    self._combined_model_type = 'supercombo'
+    self.vision_output_slices = pickle.loads(base64.b64decode(jits['metadata']['metadata']['output_slices']))
+    self.policy_output_slices = {}
+    self._policy_slices_list = []
+    self._vision_input_names = ['img', 'big_img']
+
+    input_shapes = {name: (tuple(shape), np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
+    self._state_pairs = {name: f'next_{name}' for name in input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
+
+    models_dir = Path(__file__).resolve().parent / 'models'
+    warp_path = models_dir / f'{"big_" if self.chestnut else ""}driving_warp_{cam_w}x{cam_h}_tinygrad.pkl'
+    assert warp_path.is_file(), f"Missing warp artifact: {warp_path}"
+    self._run_warp = load_plain_model(str(warp_path), device_map=dev_map, verify=False)['run']
+    self._run_model = jits['run']
+
+    self.input_queues = {
+      name: Tensor(np.zeros(shape, dtype=dtype), device=self.DEV).realize()
+      for name, (shape, dtype) in input_shapes.items() if name in self._state_pairs
+    }
+    from tinygrad.dtype import _from_np_dtype
+    packed_specs = {'tfm_pair': ((2, 3, 3), np.dtype(np.float32))} | {
+      name: (shape, dt) for name, (shape, dt) in input_shapes.items()
+      if name not in self._state_pairs and name != 'new_img'
+    }
+    npy_size = sum(round_up(math.prod(shape) * dt.itemsize, 128) for shape, dt in packed_specs.values())
+    self._native_packed = np.zeros(npy_size + 2 * self._fused_frame_bytes, dtype=np.uint8)
+    self._native_host = Buffer('PYTHON', len(self._native_packed), dtypes.uint8, opaque=memoryview(self._native_packed))
+    self._native_device = Buffer(self.DEV, len(self._native_packed), dtypes.uint8).ensure_allocated()
+
+    self.numpy_inputs = {}
+    offset = 0
+    for name, (shape, dt) in packed_specs.items():
+      arr = np.ndarray(shape, dtype=dt, buffer=self._native_packed, offset=offset)
+      tg_dt = _from_np_dtype(dt)
+      if name == 'tfm_pair':
+        self.numpy_inputs['tfm'] = arr[0]
+        self.numpy_inputs['big_tfm'] = arr[1]
+        tfm_view = _input_view(self._native_device, shape, tg_dt, offset)
+      else:
+        self.numpy_inputs[name] = arr
+        self.input_queues[name] = _input_view(self._native_device, shape, tg_dt, offset)
+      offset += round_up(arr.nbytes, 128)
+    self._native_frames = self._native_packed[npy_size:].reshape(2, self._fused_frame_bytes)
+    self._native_warp_inputs = {
+      'input_frame': _input_view(self._native_device, self._native_frames.shape, dtypes.uint8, npy_size),
+      'M_inv': tfm_view,
+    }
+
+    # Double-buffer state_* and next_state_* to avoid read-write races inside temporal shift kernels.
+    self._native_outputs = {
+      name: Tensor(np.zeros(shape, dtype=dtype), device=self.DEV).realize()
+      for name, (shape, dtype, _) in jits['output_specs'].items()
+    }
+
+    self.parser = CombinedParser()
+    is_20hz = bundle.is20hz if bundle else False
+    if is_20hz:
+      from openpilot.sunnypilot.models.split_model_constants import SplitModelConstants
+      self.constants = SplitModelConstants()
+    else:
+      from openpilot.sunnypilot.modeld_v2.constants import ModelConstants
+      self.constants = ModelConstants()
+
+    self.prev_desire = np.zeros(self.constants.DESIRE_LEN, dtype=np.float32)
+    self.full_frames = {}
+    self._blob_cache = {}
+    self.frame_buf_params = dict.fromkeys(self._vision_input_names, nv12_info)
+
+    # Warm up warp + model once, then reset recurrent state to clean zeros.
+    self.numpy_inputs['tfm'][:, :] = np.eye(3, dtype=np.float32)
+    self.numpy_inputs['big_tfm'][:, :] = np.eye(3, dtype=np.float32)
+    self._native_device.copy_from(self._native_host)
+    self.input_queues['new_img'] = self._run_warp(**self._native_warp_inputs)
+    self._run_model(output_buffers=self._native_outputs, **self.input_queues)
+    Device[self.DEV].synchronize()
+    self._native_packed[:] = 0
+    for name, next_name in self._state_pairs.items():
+      self.input_queues[name].assign(0).realize()
+      self._native_outputs[next_name].assign(0).realize()
+    Device[self.DEV].synchronize()
+
 
   @property
   def mlsim(self) -> bool:
@@ -220,13 +346,14 @@ class ModelState(ModelStateBase):
                 inputs: dict[str, np.ndarray], prepare_only: bool) -> dict[str, np.ndarray] | None:
     from tinygrad.tensor import Tensor
 
-    for key in bufs.keys():
-      ptr = np.frombuffer(bufs[key].data, dtype=np.uint8).ctypes.data
-      yuv_size = self.frame_buf_params[key][3]
-      cache_key = (key, ptr)
-      if cache_key not in self._blob_cache:
-        self._blob_cache[cache_key] = Tensor.from_blob(ptr, (yuv_size,), dtype='uint8', device=self.WARP_DEV)
-      self.full_frames[key] = self._blob_cache[cache_key]
+    if not self._fused and not self._native:
+      for key in bufs.keys():
+        ptr = np.frombuffer(bufs[key].data, dtype=np.uint8).ctypes.data
+        yuv_size = self.frame_buf_params[key][3]
+        cache_key = (key, ptr)
+        if cache_key not in self._blob_cache:
+          self._blob_cache[cache_key] = Tensor.from_blob(ptr, (yuv_size,), dtype='uint8', device=self.WARP_DEV)
+        self.full_frames[key] = self._blob_cache[cache_key]
 
     desire_key = self.desire_key
     inputs[desire_key][0] = 0
@@ -241,13 +368,39 @@ class ModelState(ModelStateBase):
     self.numpy_inputs['tfm'][:, :] = transforms[road_key].reshape(3, 3)
     self.numpy_inputs['big_tfm'][:, :] = transforms[wide_key].reshape(3, 3)
 
-    if self._packed:
+    if self._native:
+      from tinygrad.device import Device
+      np.copyto(self._native_frames[0], np.frombuffer(bufs[road_key].data, dtype=np.uint8, count=self._fused_frame_bytes))
+      np.copyto(self._native_frames[1], np.frombuffer(bufs[wide_key].data, dtype=np.uint8, count=self._fused_frame_bytes))
+      self._native_device.copy_from(self._native_host)
+      self.input_queues['new_img'] = self._run_warp(**self._native_warp_inputs)
+      self._run_model(output_buffers=self._native_outputs, **self.input_queues)
+      for name, next_name in self._state_pairs.items():
+        self.input_queues[name], self._native_outputs[next_name] = self._native_outputs[next_name], self.input_queues[name]
+      if prepare_only:
+        Device[self.DEV].synchronize()
+        return None
+      raw_outputs = self._native_outputs['outputs']
+    elif self._fused:
+      from tinygrad.device import Device
+      from openpilot.sunnypilot.modeld_v2.compile_modeld import PACKED_POLICY_INPUTS
+      self.numpy_inputs['frame'][:] = np.frombuffer(bufs[road_key].data, dtype=np.uint8, count=self._fused_frame_bytes)
+      self.numpy_inputs['big_frame'][:] = np.frombuffer(bufs[wide_key].data, dtype=np.uint8, count=self._fused_frame_bytes)
+      # the queues only advance inside run_model, so it must run on dropped frames too
+      raw_outputs = self._run_model(**{k: self.input_queues[k] for k in PACKED_POLICY_INPUTS if k in self.input_queues})
+      if prepare_only:
+        Device[self.DEV].synchronize()
+        return None
+    elif self._packed:
       from openpilot.sunnypilot.modeld_v2.compile_modeld import PACKED_WARP_INPUTS, PACKED_POLICY_INPUTS
       warped = self._warp(**{k: self.input_queues[k] for k in PACKED_WARP_INPUTS},
                           frame=self.full_frames[road_key], big_frame=self.full_frames[wide_key])
       # the queues only advance inside run_policy, so it must run on dropped frames too
       raw_outputs = self._run_policy(**{k: self.input_queues[k] for k in PACKED_POLICY_INPUTS if k in self.input_queues}, warped=warped)
       if prepare_only:
+        if self.chestnut:
+          from tinygrad.device import Device
+          Device[self.DEV].synchronize()
         return None
     elif prepare_only:
       self._warp_enqueue(**self.input_queues, frame=self.full_frames[road_key], big_frame=self.full_frames[wide_key])
@@ -256,7 +409,11 @@ class ModelState(ModelStateBase):
       raw_outputs = self._run_policy(**self.input_queues, frame=self.full_frames[road_key], big_frame=self.full_frames[wide_key])
 
     if self._combined_model_type == 'supercombo':
+      if isinstance(raw_outputs, tuple):
+        raw_outputs = raw_outputs[0]
       model_output = raw_outputs.numpy().flatten()
+      if self.chestnut and not np.all(np.isfinite(model_output)):
+        raise RuntimeError("chestnut model output not finite")
       sliced = {k: model_output[np.newaxis, v] for k, v in self.vision_output_slices.items()}
       outputs = self.parser.parse_outputs(sliced)
       if 'prev_feat' in self.numpy_inputs and 'hidden_state' in self.vision_output_slices:
@@ -270,7 +427,7 @@ class ModelState(ModelStateBase):
         policy_output = raw_outputs[i + 1].numpy().flatten()
         policy_sliced = {k: policy_output[np.newaxis, v] for k, v in policy_slices.items()}
         parsed = self.parser.parse_policy_outputs(policy_sliced)
-        if 'off' in self._policy_keys[i] and self._has_on_policy:
+        if 'off' in self._policy_keys[i] and self._on_policy_has_plan:
           parsed.pop('plan', None)
         outputs.update(parsed)
 
@@ -382,8 +539,10 @@ def main(demo=False):
       small_model = None
   if model is None:
     model = small_model
-  if (joined := jetlink_adapter.attach(small_model, vipc_client_main.width, vipc_client_main.height)) is not None:
-    model = joined
+  # chestnut owns the big model; jetlink must not replace it
+  if not CHESTNUT:
+    if (joined := jetlink_adapter.attach(small_model, vipc_client_main.width, vipc_client_main.height)) is not None:
+      model = joined
   params.put_bool("ChestnutLoading", False)
   assert model is not None
   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
