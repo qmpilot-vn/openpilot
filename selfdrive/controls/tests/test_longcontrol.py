@@ -57,3 +57,23 @@ def test_starting():
   next_state = long_control_state_trans(CP, CP_SP, active, current_state, v_ego=1.0,
                              should_stop=False, brake_pressed=False, cruise_standstill=False)
   assert next_state == LongCtrlState.pid
+
+
+def test_vinfast_starts_while_cruise_standstill():
+  # shouldStop cleared but cruise standstill still set: stock stays stopping; VF must pid.
+  CP = car.CarParams.new_message(brand="vinfast", vEgoStopping=0.5)
+  CP_SP = custom.CarParamsSP.new_message()
+  next_state = long_control_state_trans(CP, CP_SP, True, LongCtrlState.stopping, v_ego=0.0,
+                                        should_stop=False, brake_pressed=False, cruise_standstill=True)
+  assert next_state == LongCtrlState.pid
+
+
+def test_vinfast_defers_stopping_while_rolling():
+  CP = car.CarParams.new_message(brand="vinfast", vEgoStopping=0.5)
+  CP_SP = custom.CarParamsSP.new_message()
+  next_state = long_control_state_trans(CP, CP_SP, True, LongCtrlState.pid, v_ego=0.9,
+                                        should_stop=True, brake_pressed=False, cruise_standstill=False)
+  assert next_state == LongCtrlState.pid
+  next_state = long_control_state_trans(CP, CP_SP, True, LongCtrlState.pid, v_ego=0.4,
+                                        should_stop=True, brake_pressed=False, cruise_standstill=False)
+  assert next_state == LongCtrlState.stopping

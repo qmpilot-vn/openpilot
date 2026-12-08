@@ -15,10 +15,19 @@ def long_control_state_trans(CP, CP_SP, active, long_control_state, v_ego,
   # Gas Interceptor
   cruise_standstill = cruise_standstill and not CP_SP.enableGasInterceptor
 
-  stopping_condition = should_stop
-  starting_condition = (not should_stop and
-                        not cruise_standstill and
-                        not brake_pressed)
+  # VinFast: stock waits on cruise_standstill after shouldStop clears. On VF the flag
+  # lags resume by ~1 s while LongControl keeps stopAccel (~-1.4), then snaps to the
+  # positive aTarget (Thanhtai 5fe1fd7ab83e76be/0000006a--e60ce4695a seg 29 @ 1771 s).
+  # Allow start once the planner releases the stop.
+  #
+  # Also do not enter stopping while still rolling above vEgoStopping: stopAccel hold
+  # then ignores aTarget and the car can coast into ~3 m (same route, ~1790 s) instead
+  # of the 6.5 m Standard gap.
+  vinfast = CP.brand == "vinfast"
+  stopping_condition = should_stop if not vinfast else (should_stop and v_ego <= CP.vEgoStopping)
+  starting_condition = (not should_stop and not brake_pressed)
+  if not vinfast:
+    starting_condition = starting_condition and not cruise_standstill
   started_condition = v_ego > CP.vEgoStarting
 
   if not active:
