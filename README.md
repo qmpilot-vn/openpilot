@@ -1,130 +1,288 @@
-![](https://user-images.githubusercontent.com/47793918/233812617-beab2e71-57b9-479e-8bff-c3931347ca40.png)
+# VinFast Safety Gate
 
-## 🌞 What is sunnypilot?
-[sunnypilot](https://github.com/sunnyhaibin/sunnypilot) is a fork of comma.ai's openpilot, an open source driver assistance system. sunnypilot offers the user a unique driving experience for over 300+ supported car makes and models with modified behaviors of driving assist engagements. sunnypilot complies with comma.ai's safety rules as accurately as possible.
+Hai máy tính cùng đưa ý định lái vào một panda gate. Gate là firmware STM32H7 đứng giữa hai nguồn và CAN xe. Chỉ gate được phát frame điều khiển VinFast ra chassis. SOC1 là nguồn chính. SOC2 là comma 3X, nguồn dự phòng, phải phát frame liên tục để gate chuyển quyền trong khoảng 300 ms sau khi SOC1 đỏ.
 
-## 💭 Join our Community Forum
-Join the official sunnypilot community forum to stay up to date with all the latest features and be a part of shaping the future of sunnypilot!
-* https://community.sunnypilot.ai/
+Nhánh này là phần SOC2, nằm trong cây sunnypilot. Firmware và tool bench nằm ở repo `gate-panda`.
 
-## Documentation
-https://docs.sunnypilot.ai/ is your one stop shop for everything from features to installation to FAQ about the sunnypilot
+## Lấy code
 
-## 🚘 Running on a dedicated device in a car
-* A supported device to run this software
-    * a [comma three](https://comma.ai/shop/products/three) or a [C3X](https://comma.ai/shop/comma-3x)
-* This software
-* One of [the 325+ supported cars](https://github.com/sunnypilot/sunnypilot/blob/master/docs/CARS.md). We support Honda, Toyota, Hyundai, Nissan, Kia, Chrysler, Lexus, Acura, Audi, VW, Ford, and more. If your car is not supported but has adaptive cruise control and lane-keeping assist, it's likely able to run sunnypilot.
-* A [car harness](https://comma.ai/shop/products/car-harness) to connect to your car
+| Phần | Ở đâu | Commit đang dùng |
+| --- | --- | --- |
+| SOC2 trên C3X | https://github.com/ronnguyen185/qmpilot/tree/soc2gate và https://github.com/ronnguyen185/sunnypilot/tree/soc2gate | `4e264cd` full soc2gate, trên `release-tizi` `04a4124` |
+| Firmware + bench | https://gitlab.phenikaax.com/vehicle-team/gate-panda.git nhánh `dev-soc2` | GitLab đang ở `8601ec5`. Commit `7a62804` (decode `CAR_STATE` `0x501`) đang nằm trên C3X `/data/gate-panda` và trong `gate-panda.bundle` của gói bàn giao |
 
-Detailed instructions for [how to mount the device in a car](https://comma.ai/setup).
+```bash
+git clone -b soc2gate git@github.com:ronnguyen185/qmpilot.git openpilot
+git clone gate-panda.bundle gate-panda
+cd gate-panda && git checkout dev-soc2
+```
 
-## Installation
-Please refer to [Recommended Branches](#recommended-branches) to find your preferred/supported branch. This guide will assume you want to install the latest `staging` branch.
+Trên C3X `10.42.0.116` (user `comma`):
 
-### If you want to use our newest branches (our rewrite)
-> [!TIP]
->You can see the rewrite state on our [rewrite project board](https://github.com/orgs/sunnypilot/projects/2), and to install the new branches, you can use the following links
+- `/data/openpilot` là nhánh `soc2gate` tại `4e264cd`
+- `/data/gate-panda` là nhánh `dev-soc2` tại `7a62804`
+- `comma.service` đang khởi động `/data/starpilot`, không phải cây này. Muốn chạy gate thì trỏ service hoặc `launch_openpilot.sh` vào `/data/openpilot`
 
-* sunnypilot not installed or you installed a version before 0.8.17?
-  1. [Factory reset/uninstall](https://github.com/commaai/openpilot/wiki/FAQ#how-can-i-reset-the-device) the previous software if you have another software/fork installed.
-  2. After factory reset/uninstall and upon reboot, select `Custom Software` when given the option.
-  3. Input the installation URL per [Recommended Branches](#recommended-branches). Example: ```https://staging.sunnypilot.ai```.
-  4. Complete the rest of the installation following the onscreen instructions.
+Hai commit SOC2 trên `04a4124`:
 
-* sunnypilot already installed and you installed a version after 0.8.17?
-  1. On the comma three/3X, go to `Settings` ▶️ `Software`.
-  2. At the `Download` option, press `CHECK`. This will fetch the list of latest branches from sunnypilot.
-  3. At the `Target Branch` option, press `SELECT` to open the Target Branch selector.
-  4. Scroll to select the desired branch per  Recommended Branches (see below). Example: `staging`
+1. `103a71e` Add COMMA_GATE / soc2Gate SOC2 secondary client stack.
+2. `4e264cd` full soc2gate. Thêm `car_state.py`, nút engage, và script kiểm tra.
 
-### Recommended Branches
-|      Branch     |                 Installation URL              |
-|:---------------:|:---------------------------------------------:|
-| `release`       | `https://release.sunnypilot.ai`               |
-| `staging`       | `https://staging.sunnypilot.ai`               |
-|   `dev`         | `https://dev.sunnypilot.ai`                   |
-| `custom-branch` | `https://install.sunnypilot.ai/{branch_name}` |
+## Sơ đồ
 
-> [!TIP]
-> You can use sunnypilot/targetbranch as an install URL. Example: 'sunnypilot/staging'.
+Bus trên firmware gate cố định trong `gate-panda/board/custom/main.c`:
 
-> [!NOTE]
-> Do you require further assistance with software installation? Join the [sunnypilot community forum](https://community.sunnypilot.ai/new-topic?category=general/qa) and create a topic in the General/Q&A Category channel.
+| Bus gate | Vai trò | Nối với |
+| --- | --- | --- |
+| 0 | Chassis VinFast | Dây xe |
+| 1 | SOC2, nguồn phụ | Panda trong C3X |
+| 2 | SOC1, nguồn chính | CANable / SocketCAN `can0` |
 
+```text
+SOC1 ──► gate bus 2 ─┐
+                     │  gate-panda H7
+C3X  ──► gate bus 1 ─┤  chọn nguồn, kẹp an toàn, phát OEM
+                     │
+xe   ◄── gate bus 0 ─┘
+```
 
-<details>
+Trên C3X, bus panda khác bus gate:
 
-<summary>Older legacy branches</summary>
+| Bus C3X | Việc của nó khi bật gate |
+| --- | --- |
+| 0 | Chassis vào `card` → `carState`. Bench thường dùng chính bus này để nói với gate bus 1, khi đó `GateSOC2Bus=0` |
+| 1 | Radar CAN-FD, không thuộc đường gate |
+| 2 | Mặc định của `GateSOC2Bus`. Dây production: C3X bus 2 ↔ gate bus 1. Parser camera trên bus này không dùng khi đang ở mode gate |
 
-### If you want to use our older legacy branches (*not recommended*)
+Luồng lúc chạy trên xe:
 
-> [**IMPORTANT**]
-> It is recommended to [re-flash AGNOS](https://flash.comma.ai/) if you intend to downgrade from the new branches.
-> You can still restore the latest sunnylink backup made on the old branches.
+```text
+C3X bus 0 → card → carState → controlsd → carControl
+                                              │
+                                              ▼
+                                            soc2d 100 Hz
+                                              │  0x400, 0x410, 0x411
+                                              ▼
+                         C3X GateSOC2Bus → gate bus 1 → gate bus 0 → xe
+```
 
-|    Branch    |         Installation URL         |
-|:------------:|:--------------------------------:|
-| `release-c3` | https://release-c3.sunnypilot.ai |
-| `staging-c3` | https://staging-c3.sunnypilot.ai |
-|   `dev-c3`   | https://dev-c3.sunnypilot.ai     |
+`card` vẫn đọc chassis. Safety `soc2Gate` chặn frame điều khiển OEM do C3X phát. Lực lái và gia tốc ra xe đi qua transcoder trong firmware gate (`0x37A`, `0x32D`, `0x131`, `0x132`).
 
-</details>
+## Protocol v2
 
+CAN-FD, ID 11 bit, little-endian, 500 kbit/s / 2 Mbit/s. CRC là CRC-16/CCITT-FALSE (`poly 0x1021`, `init 0xFFFF`). Byte layout đầy đủ nằm ở `gate-panda/gate-soc2/docs/PROTOCOL_SPECS.md`.
 
-## 🎆 Pull Requests
-We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
+SOC gửi vào gate:
 
-Pull requests should be against the most current `master` branch.
+| Frame | ID | Dài | Tốc độ | Nội dung |
+| --- | --- | --- | --- | --- |
+| `SOURCE_HEALTH` | `0x400` | 4 | 50 Hz | `health_counter`, `source_available` |
+| `CMD_LAT` | `0x410` | 12 | 100 Hz | type + unit + int32 góc, 0.001 °/LSB |
+| `CMD_LON` | `0x411` | 12 | 100 Hz | type + unit + int32 gia tốc, 0.001 m/s²/LSB |
 
-## 📊 User Data
+`CMD_LAT` và `CMD_LON` dùng chung `control_cycle_counter` và phải tới trong 15 ms. CRC của CMD phủ byte `[0..9]`.
 
-By default, sunnypilot uploads the driving data to comma servers. You can also access your data through [comma connect](https://connect.comma.ai/).
+Gate gửi lại cho cả hai SOC:
 
-sunnypilot is open source software. The user is free to disable data collection if they wish to do so.
+| Frame | ID | Dài | Tốc độ | Nội dung |
+| --- | --- | --- | --- | --- |
+| `GATE_STATUS` | `0x500` | 16 | 50 Hz | state, health SOC1/SOC2, cờ an toàn |
+| `CAR_STATE` | `0x501` | 16 | 50 Hz | tốc độ, góc lái, thắng, mô-men. SOC chỉ nhận, không phát |
 
-sunnypilot logs the road-facing camera, CAN, GPS, IMU, magnetometer, thermal sensors, crashes, and operating system logs.
-The driver-facing camera and microphone are only logged if you explicitly opt-in in settings.
+Timeout: `SOURCE_HEALTH` ≥ 120 ms thì nguồn đó RED. `CMD_LAT` hoặc `CMD_LON` ≥ 60 ms thì RED.
 
-By using this software, you understand that use of this software or its related services will generate certain types of user data, which may be logged and stored at the sole discretion of comma. By accepting this agreement, you grant an irrevocable, perpetual, worldwide right to comma for the use of this data.
+`CAR_STATE` `0x501`, CRC phủ byte `[0..13]`:
 
-## Licensing
+| Offset | Kiểu | Ý nghĩa |
+| --- | --- | --- |
+| 0 | int32 LE | `v_ego` m/s, scale 0.001 |
+| 4 | int32 LE | góc lái độ, scale 0.001 |
+| 8 | uint8 | đứng yên |
+| 9 | uint8 | thắng: pedal > 0.5% hoặc ESC braking |
+| 10 | uint8 | ABS |
+| 11 | uint8 | ESC |
+| 12 | int16 LE | mô-men lái Nm, scale 0.01 |
+| 14 | uint16 LE | CRC |
 
-sunnypilot is released under the [MIT License](LICENSE). This repository includes original work as well as significant portions of code derived from [openpilot by comma.ai](https://github.com/commaai/openpilot), which is also released under the MIT license with additional disclaimers.
+Trên brand `gate`, cạnh lên của `brake_pressed` thành `pedalPressed` và hủy engage.
 
-The original openpilot license notice, including comma.ai’s indemnification and alpha software disclaimer, is reproduced below as required:
+Map từ `carControl` trong `soc2d`:
 
-> openpilot is released under the MIT license. Some parts of the software are released under other licenses as specified.
->
-> Any user of this software shall indemnify and hold harmless Comma.ai, Inc. and its directors, officers, employees, agents, stockholders, affiliates, subcontractors and customers from and against all allegations, claims, actions, suits, demands, damages, liabilities, obligations, losses, settlements, judgments, costs and expenses (including without limitation attorneys’ fees and costs) which arise out of, relate to or result from any use of this software by user.
->
-> **THIS IS ALPHA QUALITY SOFTWARE FOR RESEARCH PURPOSES ONLY. THIS IS NOT A PRODUCT.
-> YOU ARE RESPONSIBLE FOR COMPLYING WITH LOCAL LAWS AND REGULATIONS.
-> NO WARRANTY EXPRESSED OR IMPLIED.**
+| Field gate | Nguồn | Ghi chú |
+| --- | --- | --- |
+| góc | `actuators.steeringAngleDeg` | `round(deg / 0.001)` |
+| gia tốc | `actuators.accel` | `round(m/s² / 0.001)` |
+| lat active | `enabled && latActive` | hoãn `GateLatDelayS` giây, trong lúc đó LAT inactive để EPS nhận preamble trung tính `0x37A` |
+| lon active | `enabled && longActive` | bật ngay |
+| `source_available` | `health.py` | `carControl` tươi < 50 ms, `carState.canValid` tươi < 100 ms, và `controlsd`, `card`, `selfdrived`, `soc2d` đang chạy |
 
-For full license terms, please see the [`LICENSE`](LICENSE) file.
+Bench (`GateSOC2BenchNoChassis=1`) không đọc `carControl`. `soc2d` phát mục tiêu cố định và `source_available=1`. Chế độ này chỉ để bàn, không lái xe.
 
-## 💰 Support sunnypilot
-If you find any of the features useful, consider becoming a [sponsor on GitHub](https://github.com/sponsors/sunnyhaibin) to support future feature development and improvements.
+## State machine của gate
 
+Chạy 100 Hz trong `board/custom/main.c`.
 
-By becoming a sponsor, you will gain access to exclusive content, early access to new features, and the opportunity to directly influence the project's development.
+| State | Nguồn đang lái | Vào state |
+| --- | --- | --- |
+| `PRIMARY_ACTIVE` | SOC1 | Mặc định khi SOC1 xanh |
+| `SECONDARY_ACTIVE` | SOC2 | SOC1 RED, SOC2 GREEN, giữ 300 ms |
+| `MRM_ACTIVE` | Nội bộ gate | Cả hai RED, hoặc có `mrm_request` |
+| `ISOLATED` | Không ai | MRM xong |
 
+LED trên panda comma 3X: xanh là SOC1, dương là SOC2, đỏ là MRM hoặc isolated.
 
-<h3>GitHub Sponsor</h3>
+SOC2 là hot standby. Gate chỉ dùng lệnh SOC2 sau khi SOC1 mất. Nếu SOC2 ngừng phát khi đang standby thì không kịp nhận xe.
 
-<a href="https://github.com/sponsors/sunnyhaibin">
-  <img src="https://user-images.githubusercontent.com/47793918/244135584-9800acbd-69fd-4b2b-bec9-e5fa2d85c817.png" alt="Become a Sponsor" width="300" style="max-width: 100%; height: auto;">
-</a>
-<br>
+## File nào làm việc gì
 
-<h3>PayPal</h3>
+Trong nhánh `soc2gate`:
 
-<a href="https://paypal.me/sunnyhaibin0850" target="_blank">
-<img src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" alt="PayPal this" title="PayPal - The safer, easier way to pay online!" border="0" />
-</a>
-<br></br>
+| File | Việc |
+| --- | --- |
+| `selfdrive/gate/soc2d.py` | Daemon 100 Hz. `carControl` hoặc mục tiêu bench → frame gate → `sendcan` |
+| `selfdrive/gate/emitter_loop.py` | Nhịp 50/100 Hz, counter, hoãn LAT |
+| `selfdrive/gate/gate_encode.py` | Dựng `0x400` / `0x410` / `0x411`. Cùng byte với encoder C của SOC1 |
+| `selfdrive/gate/gate_crc.py` | CRC-16/CCITT-FALSE |
+| `selfdrive/gate/health.py` | `source_available` |
+| `selfdrive/gate/gate_params.py` | Đọc `GateSOC2*`. Key mới ghi ở `/data/gate_bench/`, vì ghi thẳng `/data/params/d/` bị Params xóa |
+| `selfdrive/gate/gate_status.py` | Giải `GATE_STATUS` `0x500` |
+| `selfdrive/gate/car_state.py` | Giải `CAR_STATE` `0x501` |
+| `selfdrive/gate/enable_bench_soc2.sh` | Bật bench: COMMA_GATE, bus 0, lat 150°, lon 0, delay 3 s, không cần chassis |
+| `selfdrive/gate/verify_soc2d.py` | Kiểm tra tốc độ TX và `GATE_STATUS` khi stack đang chạy |
+| `selfdrive/gate/test_soc2_cmd.py` | So payload với `soc2_cmd.sh`, có chế độ `--observe` và `--tx` |
+| `opendbc_repo/opendbc/car/gate/` | Brand `gate` / platform `COMMA_GATE`. Không parse DBC VinFast |
+| `opendbc_repo/opendbc/safety/modes/soc2_gate.h` | Safety `soc2Gate` `@36`. Whitelist ID gate, chặn OEM TX |
+| `system/manager/process_config.py` | `soc2d` chạy khi onroad, `GateSOC2Enabled`, và `CP.brand == "gate"` hoặc bundle `COMMA_GATE` |
+| `common/params_keys.h` | Khai báo `GateSOC2Enabled`, `GateSOC2Bus`, `GateLatDelayS`, `GateSOC2BenchNoChassis`, `GateSOC2BenchLat`, `GateSOC2BenchLon` |
 
-Your continuous love and support are greatly appreciated! Enjoy 🥰
+Trong `gate-panda`:
 
-<span>-</span> Jason, Founder of sunnypilot
+| File | Việc |
+| --- | --- |
+| `board/custom/main.c` | State machine, map bus, tick 100 Hz |
+| `board/custom/protocol.h` | Parser v2, dựng `GATE_STATUS` và `CAR_STATE` |
+| `board/custom/transcoder.h` | Lệnh gate → frame VinFast |
+| `board/custom/health_monitor.h` | GREEN / YELLOW / RED từng nguồn |
+| `board/custom/safety_envelope.h` | Kẹp góc, gia tốc, jerk |
+| `board/custom/mrm.h` | Minimal-risk maneuver |
+| `gate-soc2/soc2/` | Bench Python: emit, verify, decode `0x501` |
+| `gate-soc2/docs/PROTOCOL_SPECS.md` | Spec byte |
+| `gate-soc2/docs/CAR_STATE.md` | Spec `0x501` |
+| `gate-soc2/docs/C3X_SOC2.md` | Cách tích hợp C3X |
+| `build.sh`, `flash_gate.sh`, `check_gate_running.sh` | Build và nạp `panda_custom_canfd.bin.signed` |
+
+Ảnh firmware gate là `board/obj/panda_custom_canfd.bin.signed`. `python3 board/flash.py` nạp firmware panda stock, không phải gate.
+
+## Bật trên C3X
+
+Bench, không cần chassis trên C3X. Script ghi param vào `/data/gate_bench/` và đặt `CarPlatformBundle` = `COMMA_GATE`.
+
+```bash
+cd /data/openpilot
+./selfdrive/gate/enable_bench_soc2.sh
+# đổi mục tiêu: ./selfdrive/gate/enable_bench_soc2.sh GateSOC2BenchLat=90 GateLatDelayS=2
+```
+
+Rồi tắt stack đang chiếm panda và chạy cây này:
+
+```bash
+sudo systemctl stop comma
+cd /data/openpilot && ./launch_openpilot.sh
+```
+
+Kỳ vọng: `deviceState.started=1`, process `soc2d` sống, log có `bench_no_chassis=True`.
+
+Param:
+
+| Param | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `GateSOC2Enabled` | 0 | 1 thì chạy `soc2d` và safety `soc2Gate` |
+| `GateSOC2Bus` | 2 | Bus panda C3X dùng để phát. Bench đã kiểm là 0 |
+| `GateLatDelayS` | 0 | Giây hoãn LAT sau engage. 0 nghĩa là dùng `steerActuatorDelay` |
+| `GateSOC2BenchNoChassis` | 0 | 1 thì phát mục tiêu cố định, không cần `carState` |
+| `GateSOC2BenchLat` / `GateSOC2BenchLon` | 150 / 0 | Độ và m/s² của mục tiêu bench |
+| `GateForceIgnition` | | Cho phép UI bench khi không có dây ignition |
+
+Trên xe thật: `GateSOC2Bus=2`, `GateSOC2BenchNoChassis=0`, chassis có trên C3X bus 0, fingerprint `COMMA_GATE`. Không có `carState` tươi thì `source_available` về 0 và gate không tin SOC2.
+
+## Kiểm tra
+
+Không cần phần cứng:
+
+```bash
+cd /data/openpilot && pytest selfdrive/gate/tests/
+cd /data/gate-panda/gate-soc2/soc2 && ./run_offline_tests.sh
+```
+
+Safety, sau khi đã build `libsafety.so`:
+
+```bash
+cd /data/openpilot/opendbc_repo/opendbc/safety/tests
+scons -j$(nproc) -D
+pytest test_soc2_gate.py
+```
+
+Firmware, panda cắm USB:
+
+```bash
+cd /data/gate-panda
+./build.sh
+./flash_gate.sh --build
+./check_gate_running.sh --no-can          # bootstub=False, up_to_date=True
+./check_gate_running.sh --listen 5        # 0x500 khoảng 50 Hz
+```
+
+Bench khi openpilot đã dừng. C3X phát, máy USB của gate nghe bus 1:
+
+```bash
+# C3X
+cd /data/gate-panda/gate-soc2
+export C3X_SOC2_BUS=0
+./soc2_cmd.sh --lat 150 --lon 0 --lat-delay-s 3 --listen
+
+# máy giữ USB gate
+./wake_bus1.sh --reset --listen
+```
+
+Khi không có SOC1, `GATE_STATUS` nên là `SECONDARY_ACTIVE` và `sec_health=GREEN`.
+
+Stack openpilot đang chạy:
+
+```bash
+python3 /data/openpilot/selfdrive/gate/verify_soc2d.py --bus 0
+python3 /data/openpilot/selfdrive/gate/test_soc2_cmd.py \
+  --observe --bus 0 --lat 150 --lon 0 --lat-delay-s 3 --seconds 10 --listen --require
+```
+
+| Thấy | Nhìn chỗ này |
+| --- | --- |
+| `sec_health=RED` | `GateSOC2Bus` có trùng dây không. Trên gate chạy `./wake_bus1.sh --reset`. Bus 1 bị BUS_OFF thì bật stream C3X trước rồi reset gate |
+| `source_available=0` | `card`, `controlsd`, `selfdrived`, `soc2d` có sống không. `carState` có tươi không. Bench thì `GateSOC2BenchNoChassis=1` |
+| Không có process `soc2d` | `GateSOC2Enabled=1` và brand/bundle là `gate` / `COMMA_GATE`. Param nằm ở `/data/gate_bench/` |
+| C3X vẫn phát OEM | `CarParams` cũ. Khởi động lại sau khi đổi param và xác nhận safety `soc2Gate` |
+| Engage mà EPS không vào | LAT còn trong `GateLatDelayS`. LON phải active trong khoảng hoãn đó |
+| USB báo busy | Một client USB tại một thời điểm |
+
+Vector bench đã biết của `0x37A`: steer 150°, AOLAct, alive 0 → `77 00 00 04 98 A4 64 00`.
+
+## Việc còn trên máy
+
+- `7a62804` chưa có trên GitLab `origin/dev-soc2`. Nhánh `main` của gate-panda cũng hơn origin 1 commit (`0f11812`, thêm thư mục `gate-soc2`).
+- C3X không có SSH key GitHub. Đẩy nhánh từ laptop.
+- Working tree `/data/openpilot` có staged bản backup `_backup_model_stack_20260817` và hai file lẻ. Các file đó không thuộc commit `4e264cd`.
+- Panda nội bộ đang nạp firmware StarPilot H7 đã sửa interrupt-rate, không phải `panda_custom_canfd`. Muốn xe đi qua gate thì nạp ảnh gate và dừng `/data/starpilot`.
+
+## Đọc tiếp
+
+| Muốn | File |
+| --- | --- |
+| Các bước trên C3X, dài hơn | `selfdrive/gate/README.md` |
+| Sơ đồ chung hai repo | `selfdrive/gate/ARCHITECTURE.md` |
+| Byte protocol | `gate-panda/gate-soc2/docs/PROTOCOL_SPECS.md` |
+| `0x501` | `gate-panda/gate-soc2/docs/CAR_STATE.md` |
+| Vì sao SOC2 giống SOC1 trên dây | `gate-panda/gate-soc2/docs/SOC1_TO_GATE.md` và `gate-soc2/docs/C3X_SOC2.md` |
+| Build, flash, relay bench | `gate-panda/README.md` và `gate-panda/SAFETY_GATE.md` |
+
+## License
+
+Cây openpilot/sunnypilot phát hành theo MIT. Xem `LICENSE`. Phần bắt nguồn từ openpilot của comma.ai giữ disclaimer gốc: đây là phần mềm nghiên cứu, người chạy tự chịu trách nhiệm pháp lý địa phương, không có bảo hành.
