@@ -22,7 +22,14 @@ final class AppModel {
   var sceneInBackground = false
   /// Pure-black OLED overlay while driving to minimize display power and heat.
   var drivingMode = false {
-    didSet { syncDimmingState(forceIdleRefresh: drivingMode) }
+    didSet {
+      // Closed by hand while it was on by itself: stay out until this drive ends.
+      if !drivingMode && autoDimmed {
+        autoDimmed = false
+        autoDimDeclined = true
+      }
+      syncDimmingState(forceIdleRefresh: drivingMode)
+    }
   }
   /// Pure-black OLED overlay while a benchmark is running.
   var benchmarkDimmed = false {
@@ -38,6 +45,15 @@ final class AppModel {
       || (settings.keepScreenOn && server.runState == .serving)
   }
   @ObservationIgnored private var launched = false
+  @ObservationIgnored private var tickTask: Task<Void, Never>?
+  /// Auto Driving Mode: when frames started and stopped flowing, whether it is
+  /// on by itself, and whether the driver closed it during this drive.
+  @ObservationIgnored private var framesSince: Date?
+  @ObservationIgnored private var noFramesSince: Date?
+  @ObservationIgnored private var autoDimmed = false
+  @ObservationIgnored private var autoDimDeclined = false
+  static let autoDimAfter: TimeInterval = 10
+  static let autoUndimAfter: TimeInterval = 15
 
   init() {
     let settings = PhoneSettings()
@@ -62,6 +78,43 @@ final class AppModel {
     updateIdleTimer(forceRefresh: true)
     localNetwork.check()
     models.refreshCatalog()
+    tickTask = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard let self else { return }
+        self.autoDrivingMode(self.status)
+      }
+    }
+  }
+
+  /// The comma sends frames only while it drives on the big model, which it
+  /// switches to when cruise is engaged: ten seconds of steady frames turn
+  /// Driving Mode on, fifteen without turn it off again (only if it turned
+  /// itself on). Short bursts while parked stay under the ten seconds.
+  private func autoDrivingMode(_ state: StatusState, now: Date = Date()) {
+    let driving: Bool
+    if case .budget = state.hero { driving = true } else { driving = false }
+    if driving {
+      noFramesSince = nil
+      if framesSince == nil { framesSince = now }
+    } else {
+      framesSince = nil
+      if noFramesSince == nil { noFramesSince = now }
+    }
+    guard settings.autoDrivingMode else { return }
+    if driving, sceneActive, !drivingMode, !isScreenDimmed, !autoDimDeclined,
+      let since = framesSince, now.timeIntervalSince(since) >= Self.autoDimAfter
+    {
+      drivingMode = true
+      autoDimmed = true
+    }
+    if !driving, let since = noFramesSince, now.timeIntervalSince(since) >= Self.autoUndimAfter {
+      autoDimDeclined = false
+      if autoDimmed {
+        autoDimmed = false
+        drivingMode = false
+      }
+    }
   }
 
   private func syncDimmingState(forceIdleRefresh: Bool) {

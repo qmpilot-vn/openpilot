@@ -211,9 +211,8 @@ struct StatusContent: View {
     return medium.isSlow ? "Slow, use USB 3" : "Connected"
   }
 
-  private var hasDisplayCard: Bool {
-    state.placement != nil || state.link.state == .connected
-  }
+  /// Always shown: Driving Mode can be turned on before the comma connects.
+  private var hasDisplayCard: Bool { true }
 
   private var display: some View {
     SummaryCard(title: "Display & Accelerator", systemImage: "display", tint: .indigo) {
@@ -226,26 +225,24 @@ struct StatusContent: View {
           }
           .font(.subheadline)
         }
-        if state.placement != nil && state.link.state == .connected {
+        if state.placement != nil {
           Divider()
         }
-        if state.link.state == .connected {
-          Button(action: actions.enterDrivingMode) {
-            HStack {
-              Label("Driving Mode", systemImage: "moon.fill")
-                .font(.subheadline.weight(.semibold))
-              Spacer()
-              Text("Dimmed OLED")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-              Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
+        Button(action: actions.enterDrivingMode) {
+          HStack {
+            Label("Driving Mode", systemImage: "moon.fill")
+              .font(.subheadline.weight(.semibold))
+            Spacer()
+            Text("Dimmed OLED")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(.tertiary)
           }
-          .buttonStyle(.plain)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
       }
     }
   }

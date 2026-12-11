@@ -55,10 +55,14 @@ struct SettingsScreen: View {
         }
         Section {
           Toggle("Keep Screen On", isOn: $settings.keepScreenOn)
+          Toggle("Auto Driving Mode", isOn: $settings.autoDrivingMode)
         } header: {
           Text("Display")
         } footer: {
-          Text("Jetlink has to stay open while you drive.")
+          Text(
+            settings.autoDrivingMode
+              ? "Jetlink has to stay open while you drive. Auto Driving Mode dims the screen once the comma has driven on the big model for 10 seconds, and lights it again 15 seconds after it stops."
+              : "Jetlink has to stay open while you drive.")
         }
         wiFi
         storage

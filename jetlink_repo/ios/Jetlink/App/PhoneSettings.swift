@@ -78,6 +78,12 @@ final class PhoneSettings {
     didSet { defaults.set(keepScreenOn, forKey: Keys.keepScreenOn) }
   }
 
+  /// Driving Mode turns itself on once the comma has driven on the big model
+  /// for a while, and off again once it stops.
+  var autoDrivingMode: Bool {
+    didSet { defaults.set(autoDrivingMode, forKey: Keys.autoDrivingMode) }
+  }
+
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     let port = defaults.integer(forKey: Keys.port)
@@ -91,6 +97,7 @@ final class PhoneSettings {
     self.keepGPUAwake = defaults.object(forKey: Keys.keepGPUAwake) as? Bool ?? false
     self.keepCPUWarm = defaults.object(forKey: Keys.keepCPUWarm) as? Bool ?? true
     self.keepScreenOn = defaults.object(forKey: Keys.keepScreenOn) as? Bool ?? true
+    self.autoDrivingMode = defaults.object(forKey: Keys.autoDrivingMode) as? Bool ?? true
   }
 
   /// Where models and prepared engines live. Application Support, not Caches:
@@ -110,6 +117,7 @@ final class PhoneSettings {
     static let keepGPUAwake = "keepGPUAwake"
     static let keepCPUWarm = "keepCPUWarm"
     static let keepScreenOn = "keepScreenOn"
+    static let autoDrivingMode = "autoDrivingMode"
   }
 }
 

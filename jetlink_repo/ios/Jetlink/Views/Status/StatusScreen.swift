@@ -21,13 +21,12 @@ struct StatusScreen: View {
         .navigationSubtitle(state.subtitle)
         .toolbarTitleDisplayMode(landscape ? .inline : .large)
         .toolbar {
-          if state.link.state == .connected {
-            ToolbarItem(placement: .topBarTrailing) {
-              Button {
-                app.drivingMode = true
-              } label: {
-                Label("Driving Mode", systemImage: "moon.fill")
-              }
+          // Always there, so it can be turned on before the comma connects.
+          ToolbarItem(placement: .topBarTrailing) {
+            Button {
+              app.drivingMode = true
+            } label: {
+              Label("Driving Mode", systemImage: "moon.fill")
             }
           }
           ToolbarItem(placement: .topBarTrailing) {
