@@ -1,6 +1,7 @@
 import Foundation
 import JetlinkKit
 import JetlinkORT
+import JetlinkRegistry
 import JetlinkServer
 import Observation
 import os
@@ -21,6 +22,15 @@ final class PhoneServer: ServerControlling {
   private(set) var recent: StatsEvent?
   private(set) var lastFailure: String?
   let modelEvents: AsyncStream<ControlEvent>
+  /// The profile the running server was started on.
+  private(set) var profile = Processor.fallback
+  /// Core ML operation placement from the loaded model's build sidecar.
+  private(set) var placement: CoreMLPlacementSummary?
+  /// A processor comparison runs each candidate in turn: while this is set
+  /// the server runs it, whatever the setting says (`restart(on:)`).
+  @ObservationIgnored private var profileOverride: OrtProfile?
+  /// A model on its way to a server on its own profile (`followModel`).
+  @ObservationIgnored private var following: String?
 
   /// How far back the dashboard's headline reaches.
   static let recentWindow: TimeInterval = 10
@@ -104,13 +114,17 @@ final class PhoneServer: ServerControlling {
     }
     runState = .starting
     lastFailure = nil
+    let profile = profileOverride ?? following.map(settings.profile(for:)) ?? wantedProfile
+    self.profile = profile
     do {
       let root = try PhoneServer.prepareCacheDirectory()
+      PhoneServer.sweepCacheOnce(root)
       let embedded = try EmbeddedServer(
-        // The listener is only for bench tools over Wi-Fi; the comma never dials the phone.
-        configuration: Server.Configuration(port: settings.port, cacheRoot: root, listen: settings.developer, keepPlans: 2),
+        // The listener is for a comma on Wi-Fi and bench tools; over the cable the phone dials the comma.
+        configuration: Server.Configuration(port: settings.port, cacheRoot: root, preload: following == nil, listen: settings.listening, keepPlans: 2),
         backend: OrtBackend(
-          profile: settings.device, preparer: ONNXPreparer(), keepAlive: settings.keepGPUAwake, keepCPUWarm: settings.keepCPUWarm))
+          profile: profile, preparer: ONNXPreparer(), keepAlive: settings.keepGPUAwake, keepCPUWarm: settings.keepCPUWarm),
+        hooks: ServerHooks(compressedFrames: settings.compressFrames))
       self.embedded = embedded
       consumeTask = Task { [weak self] in
         for await event in embedded.events {
@@ -123,7 +137,7 @@ final class PhoneServer: ServerControlling {
       runState = .serving
       startRecentTicker()
       updateDial()
-      log.info("serving\(server.port.map { " on port \($0)" } ?? ", not listening")")
+      log.info("serving on \(profile.rawValue)\(server.port.map { ", port \($0)" } ?? ", not listening")")
     } catch {
       fail("Jetlink could not start its server: \(error)")
     }
@@ -158,9 +172,28 @@ final class PhoneServer: ServerControlling {
     start()
   }
 
+  /// The profile the setting asks for: Automatic's goes by the model the
+  /// server loads at its start, the one it had loaded last.
+  private var wantedProfile: OrtProfile {
+    settings.profile(for: CacheLayout(root: PhoneSettings.cacheDirectory).lastLoaded()?.sha256)
+  }
+
+  /// A server on `profile` whatever the setting says, for a processor
+  /// comparison; nil goes back to the setting, with no restart when the
+  /// server is on its profile already.
+  func restart(on profile: OrtProfile?) {
+    profileOverride = profile
+    if profile == nil, runState == .serving, self.profile == wantedProfile { return }
+    restart()
+  }
+
   /// iOS takes a suspended app's listening socket; listen again on the way back.
+  /// Always, not only when the server has noticed: iOS can leave the socket
+  /// defunct with no error for `poll` to report, so `isListening` still says yes
+  /// while every connect is refused. A fresh socket costs nothing, and the
+  /// session being served, if any, is on a socket of its own.
   func becameActive() {
-    guard runState == .serving, let server, !server.isListening else { return }
+    guard runState == .serving, let server, settings.listening else { return }
     do {
       try server.reopenListener()
       log.info("listening again after the app was suspended")
@@ -177,6 +210,21 @@ final class PhoneServer: ServerControlling {
     embedded?.stop(releasingEngine: false)
     embedded = nil
     resetLiveState()
+  }
+
+  /// Once a launch, before the first build or load: what a build or load
+  /// killed midway left (an app update, a crash, the app swiped away while
+  /// preparing a model), gigabytes that would otherwise stay
+  /// (CacheLayout.sweepAtLaunch). A later start may follow a stop whose build
+  /// is still finishing, so only the first.
+  private static var sweptCache = false
+  private static func sweepCacheOnce(_ root: URL) {
+    guard !sweptCache else { return }
+    sweptCache = true
+    let freed = CacheLayout(root: root).sweepAtLaunch()
+    if freed > 0 {
+      Logger(subsystem: "io.zoompilot.jetlink", category: "cache").notice("freed \(freed / 1_000_000) MB a killed build left")
+    }
   }
 
   private static func prepareCacheDirectory() throws -> URL {
@@ -207,6 +255,12 @@ final class PhoneServer: ServerControlling {
     return await embedded.handle(command)
   }
 
+  /// The loaded engine's outputs on the comparison's fixed frames.
+  func probe() async throws -> ProbeCapture {
+    guard let host = server?.host else { throw ServerUnavailable() }
+    return try await Task.detached { try host.probe() }.value
+  }
+
   func startIfNeeded() async throws {
     if runState != .serving {
       start()
@@ -230,11 +284,75 @@ final class PhoneServer: ServerControlling {
     if case .link(let value) = event, value.state != .connected {
       recent = nil
     }
+    if case .engine(let value) = event {
+      if value.state == .ready, let sha256 = value.sha256 {
+        refreshPlacement(sha256: sha256)
+      } else {
+        placement = nil
+      }
+      if let sha256 = value.sha256 {
+        followModel(sha256)
+      }
+    }
+  }
+
+  private func refreshPlacement(sha256: String) {
+    guard let entry = try? server?.cache.entry(sha256),
+      let data = try? Data(contentsOf: entry.metaPath),
+      let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let entries = meta["placement"] as? [[String: Any]], !entries.isEmpty
+    else {
+      placement = nil
+      return
+    }
+    var operations = 0
+    var neuralEngine = 0
+    var gpu = 0
+    var cpu = 0
+    var refused: [String: Int] = [:]
+    for item in entries {
+      operations += (item["operations"] as? NSNumber)?.intValue ?? 0
+      neuralEngine += (item["neural_engine"] as? NSNumber)?.intValue ?? 0
+      gpu += (item["gpu"] as? NSNumber)?.intValue ?? 0
+      cpu += (item["cpu"] as? NSNumber)?.intValue ?? 0
+      if let map = item["refused"] as? [String: NSNumber] {
+        for (op, count) in map {
+          refused[op, default: 0] += count.intValue
+        }
+      }
+    }
+    placement =
+      operations > 0
+      ? CoreMLPlacementSummary(operations: operations, neuralEngine: neuralEngine, gpu: gpu, cpu: cpu, refused: refused)
+      : nil
+  }
+
+  /// Automatic runs each model on what a comparison picked for it, and a
+  /// server runs one profile: a model with another pick takes a server on
+  /// that profile, which is asked for the model in place of the one it
+  /// would load at its start.
+  private func followModel(_ sha256: String) {
+    if following == sha256 {
+      following = nil
+    }
+    guard following == nil, profileOverride == nil, runState == .serving else { return }
+    let wanted = settings.profile(for: sha256)
+    guard wanted != profile else { return }
+    note(.info, "this model runs on \(wanted.rawValue) here; restarting the server from \(profile.rawValue)")
+    following = sha256
+    restart()
+    Task {
+      let reply = try? await send(.prepare(sha256: sha256, frameSkip: ModelStore.defaultFrameSkip))
+      if reply?.ok != true, following == sha256 {
+        following = nil
+      }
+    }
   }
 
   private func resetLiveState() {
     state.serverStopped()
     recent = nil
     port = nil
+    placement = nil
   }
 }

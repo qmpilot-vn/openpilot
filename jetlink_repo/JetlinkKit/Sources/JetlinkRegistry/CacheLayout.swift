@@ -7,11 +7,11 @@ import Foundation
 ///     <root>/engines/<sha16>.<backend tag><suffix>     the artifact
 ///     <root>/engines/<sha16>.<backend tag>.json        its sidecar: build facts and the model spec
 ///     <root>/models/<sha16>.onnx                       the model as uploaded, never pruned
-///     <root>/registry/                                 catalog.json, pointers.json, local-models.json
+///     <root>/registry/                                 index.json, local-models.json
 ///     <root>/last-loaded.json                          what the server loaded last
 public struct CacheLayout: Sendable, Equatable {
-  /// Artifacts of one backend kept by `EngineCache.prune`. One per catalog
-  /// entry or so: a rebuild costs minutes, so a smaller cap rebuilds on every
+  /// Artifacts of one backend kept by `EngineCache.prune`. One per listed
+  /// model or so: a rebuild costs minutes, so a smaller cap rebuilds on every
   /// A/B switch.
   public static let keepArtifacts = 6
 
@@ -25,13 +25,18 @@ public struct CacheLayout: Sendable, Equatable {
   public var engines: URL { root.appending(path: "engines", directoryHint: .isDirectory) }
   public var registry: URL { root.appending(path: "registry", directoryHint: .isDirectory) }
 
-  public var catalogURL: URL { registry.appending(path: "catalog.json") }
-  public var pointersURL: URL { registry.appending(path: "pointers.json") }
+  /// The last model index that parsed, as it was served.
+  public var indexURL: URL { registry.appending(path: "index.json") }
   public var localModelsURL: URL { registry.appending(path: "local-models.json") }
+  /// What a server before the model index kept in `registry/`, which nothing
+  /// reads now: removed once the first index is kept.
+  public var formerRegistryFiles: [URL] { ["catalog.json", "pointers.json"].map { registry.appending(path: $0) } }
 
   /// Beside the caches rather than in them: it describes the server, not an
   /// artifact.
   public var lastLoadedURL: URL { root.appending(path: "last-loaded.json") }
+  /// The big model picked last, here or on the comma (JetlinkServer's PickStore).
+  public var pickURL: URL { root.appending(path: "pick.json") }
 
   /// Where the server looks for a model's ONNX. The identity arrives from the
   /// peer and becomes a path, so anything but a digest is refused.
@@ -79,6 +84,45 @@ public struct CacheLayout: Sendable, Equatable {
       guard let status = Files.status(url), status.isDirectory, now - status.modified >= maxAge else { continue }
       try? FileManager.default.removeItem(at: url)
     }
+  }
+
+  /// For a process that alone uses this cache, at its start, before any
+  /// build or load (the iPhone app): every `tmp*` build directory is then a
+  /// killed build's, whatever its age, and every Neural Engine copy that no
+  /// sidecar lists was compiled by a build or load killed before it recorded
+  /// the copy (NeuralEngineCache). Nothing else ever removes either: on one
+  /// iPhone 2.2 GB of build and 1.2 GB of copies, enough to push the model
+  /// under its storage need. Copies made before tracking started are left to
+  /// `NeuralEngineCache.forgetUntracked`. Returns the bytes freed.
+  @discardableResult
+  public func sweepAtLaunch() -> Int64 {
+    sweepAtLaunch(neuralEngineCaches: NeuralEngineCache.directories)
+  }
+
+  @discardableResult
+  package func sweepAtLaunch(neuralEngineCaches: [URL]) -> Int64 {
+    var freed: Int64 = 0
+    for name in Files.names(in: engines) where name.hasPrefix("tmp") {
+      let url = engines.appending(path: name)
+      guard Files.isDirectory(url) else { continue }
+      freed += Files.size(of: url)
+      try? FileManager.default.removeItem(at: url)
+    }
+    let tracked = neuralEngineCaches.filter {
+      Files.exists($0.deletingLastPathComponent().appending(path: "\(NeuralEngineCache.directoryName).tracked"))
+    }
+    var listed = Set<String>()
+    for name in Files.names(in: engines) where name.hasSuffix(".json") {
+      listed.formUnion(NeuralEngineCache.listed(inSidecar: engines.appending(path: name)))
+    }
+    let orphans = NeuralEngineCache.bundles(in: tracked).subtracting(listed).sorted()
+    for name in orphans {
+      for directory in tracked where Files.isDirectory(directory.appending(path: name)) {
+        freed += Files.size(of: directory.appending(path: name))
+      }
+    }
+    NeuralEngineCache.remove(orphans, from: tracked)
+    return freed
   }
 
   /// The registry and models directories, which the Python registry makes
@@ -195,8 +239,10 @@ public struct CacheEntry: Sendable, Equatable {
     Files.exists(path) && Files.isFile(metaPath)
   }
 
-  /// Both halves, whichever exist. A directory artifact goes whole.
+  /// Both halves, whichever exist, and the Neural Engine's copies the
+  /// sidecar lists. A directory artifact goes whole.
   public func remove() {
+    NeuralEngineCache.remove(NeuralEngineCache.listed(inSidecar: metaPath))
     Files.removeItem(path)
     try? Files.removeFile(metaPath)
   }
