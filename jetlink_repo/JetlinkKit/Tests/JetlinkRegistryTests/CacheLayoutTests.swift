@@ -138,6 +138,40 @@ struct CacheLayoutTests {
     #expect(Files.exists(fresh))
   }
 
+  @Test func sweepAtLaunchDropsBuildsAndUnlistedNeuralEngineCopies() throws {
+    let tmp = try TemporaryDirectory()
+    let fresh = tmp.layout.engines.appending(path: "tmpfresh")
+    try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: fresh.appending(path: "engine.plan"))
+    // a tracked Neural Engine cache with a listed copy and an orphan
+    let caches = tmp.url.appending(path: "Caches/app/\(NeuralEngineCache.directoryName)")
+    for name in ["B1/kept", "B1/orphan"] {
+      try FileManager.default.createDirectory(at: caches.appending(path: name), withIntermediateDirectories: true)
+      try Data("weights".utf8).write(to: caches.appending(path: "\(name)/w.bin"))
+    }
+    FileManager.default.createFile(
+      atPath: tmp.url.appending(path: "Caches/app/\(NeuralEngineCache.directoryName).tracked").path(percentEncoded: false), contents: nil)
+    let sidecar = tmp.layout.engines.appending(path: "\(sha.prefix(16)).ane.json")
+    try Data(#"{"neural_engine_bundles": ["B1/kept"]}"#.utf8).write(to: sidecar)
+
+    let freed = tmp.layout.sweepAtLaunch(neuralEngineCaches: [caches])
+
+    #expect(freed > 0)
+    #expect(!Files.exists(fresh))
+    #expect(Files.exists(caches.appending(path: "B1/kept")))
+    #expect(!Files.exists(caches.appending(path: "B1/orphan")))
+  }
+
+  @Test func sweepAtLaunchLeavesUntrackedNeuralEngineCopies() throws {
+    let tmp = try TemporaryDirectory()
+    let caches = tmp.url.appending(path: "Caches/app/\(NeuralEngineCache.directoryName)")
+    try FileManager.default.createDirectory(at: caches.appending(path: "B1/old"), withIntermediateDirectories: true)
+
+    tmp.layout.sweepAtLaunch(neuralEngineCaches: [caches])
+
+    #expect(Files.exists(caches.appending(path: "B1/old")))
+  }
+
   @Test func lastLoadedSurvivesAndNamesTheBackend() throws {
     let tmp = try TemporaryDirectory()
     let cache = fake(tmp)

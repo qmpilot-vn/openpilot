@@ -86,6 +86,45 @@ public struct CacheLayout: Sendable, Equatable {
     }
   }
 
+  /// For a process that alone uses this cache, at its start, before any
+  /// build or load (the iPhone app): every `tmp*` build directory is then a
+  /// killed build's, whatever its age, and every Neural Engine copy that no
+  /// sidecar lists was compiled by a build or load killed before it recorded
+  /// the copy (NeuralEngineCache). Nothing else ever removes either: on one
+  /// iPhone 2.2 GB of build and 1.2 GB of copies, enough to push the model
+  /// under its storage need. Copies made before tracking started are left to
+  /// `NeuralEngineCache.forgetUntracked`. Returns the bytes freed.
+  @discardableResult
+  public func sweepAtLaunch() -> Int64 {
+    sweepAtLaunch(neuralEngineCaches: NeuralEngineCache.directories)
+  }
+
+  @discardableResult
+  package func sweepAtLaunch(neuralEngineCaches: [URL]) -> Int64 {
+    var freed: Int64 = 0
+    for name in Files.names(in: engines) where name.hasPrefix("tmp") {
+      let url = engines.appending(path: name)
+      guard Files.isDirectory(url) else { continue }
+      freed += Files.size(of: url)
+      try? FileManager.default.removeItem(at: url)
+    }
+    let tracked = neuralEngineCaches.filter {
+      Files.exists($0.deletingLastPathComponent().appending(path: "\(NeuralEngineCache.directoryName).tracked"))
+    }
+    var listed = Set<String>()
+    for name in Files.names(in: engines) where name.hasSuffix(".json") {
+      listed.formUnion(NeuralEngineCache.listed(inSidecar: engines.appending(path: name)))
+    }
+    let orphans = NeuralEngineCache.bundles(in: tracked).subtracting(listed).sorted()
+    for name in orphans {
+      for directory in tracked where Files.isDirectory(directory.appending(path: name)) {
+        freed += Files.size(of: directory.appending(path: name))
+      }
+    }
+    NeuralEngineCache.remove(orphans, from: tracked)
+    return freed
+  }
+
   /// The registry and models directories, which the Python registry makes
   /// when it opens a cache.
   func makeRegistryDirectories() {

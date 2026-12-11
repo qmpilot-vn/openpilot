@@ -118,6 +118,7 @@ final class PhoneServer: ServerControlling {
     self.profile = profile
     do {
       let root = try PhoneServer.prepareCacheDirectory()
+      PhoneServer.sweepCacheOnce(root)
       let embedded = try EmbeddedServer(
         // The listener is for a comma on Wi-Fi and bench tools; over the cable the phone dials the comma.
         configuration: Server.Configuration(port: settings.port, cacheRoot: root, preload: following == nil, listen: settings.listening, keepPlans: 2),
@@ -209,6 +210,21 @@ final class PhoneServer: ServerControlling {
     embedded?.stop(releasingEngine: false)
     embedded = nil
     resetLiveState()
+  }
+
+  /// Once a launch, before the first build or load: what a build or load
+  /// killed midway left (an app update, a crash, the app swiped away while
+  /// preparing a model), gigabytes that would otherwise stay
+  /// (CacheLayout.sweepAtLaunch). A later start may follow a stop whose build
+  /// is still finishing, so only the first.
+  private static var sweptCache = false
+  private static func sweepCacheOnce(_ root: URL) {
+    guard !sweptCache else { return }
+    sweptCache = true
+    let freed = CacheLayout(root: root).sweepAtLaunch()
+    if freed > 0 {
+      Logger(subsystem: "io.zoompilot.jetlink", category: "cache").notice("freed \(freed / 1_000_000) MB a killed build left")
+    }
   }
 
   private static func prepareCacheDirectory() throws -> URL {
