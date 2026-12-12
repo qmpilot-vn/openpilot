@@ -41,8 +41,11 @@ class FitLabel(UnifiedLabel):
     super().set_text(text)
 
 class CurrentModelInfo(Widget):
-  _BASE_HEIGHT = 180
-  _STOCK_EXTRA = 70
+  # Active row stays large; stock + cache use a compact pitch so 3 rows still fit C4.
+  _BASE_HEIGHT = 168
+  _SUB_ROW = 50
+  _SUB_TEXT_OFFSET = 28
+  _ACTIVE_BOTTOM = 84  # y offset where compact rows begin
 
   def __init__(self):
     super().__init__()
@@ -57,17 +60,21 @@ class CurrentModelInfo(Widget):
     default_text = f"{DEFAULT_MODEL} (Default)".lower()
     self.current_model_text = UnifiedLabel(default_text, 32, max_width=max_width, text_color=subheader_color, font_weight=FontWeight.ROMAN, scroll=True)
 
-    self.stock_header = FitLabel(tr("stock model"), 48, max_width=max_width, text_color=header_color, font_weight=FontWeight.DISPLAY)
-    self.stock_text = UnifiedLabel(default_text, 32, max_width=max_width, text_color=subheader_color, font_weight=FontWeight.ROMAN, scroll=True)
+    # Compact secondary rows (stock / cache / jetlink overrides)
+    self.stock_header = FitLabel(tr("stock model"), 30, min_font_size=20, max_width=max_width,
+                                 text_color=header_color, font_weight=FontWeight.DISPLAY)
+    self.stock_text = UnifiedLabel(default_text, 22, max_width=max_width, text_color=subheader_color,
+                                   font_weight=FontWeight.ROMAN, scroll=True)
 
-    self.info_header = FitLabel(tr("cache size"), 48, max_width=max_width, text_color=header_color, font_weight=FontWeight.DISPLAY)
-    self.info_text = UnifiedLabel("0 mb", 32, max_width=max_width, text_color=subheader_color, font_weight=FontWeight.ROMAN)
+    self.info_header = FitLabel(tr("cache size"), 30, min_font_size=20, max_width=max_width,
+                                text_color=header_color, font_weight=FontWeight.DISPLAY)
+    self.info_text = UnifiedLabel("0 mb", 22, max_width=max_width, text_color=subheader_color, font_weight=FontWeight.ROMAN)
 
   def set_stock_visible(self, visible: bool, name: str = "") -> None:
     self._show_stock = visible
     if visible and name:
       self.stock_text.set_text(name)
-    height = self._BASE_HEIGHT + (self._STOCK_EXTRA if visible else 0)
+    height = self._BASE_HEIGHT + (self._SUB_ROW if visible else 0)
     if abs(self._rect.height - height) > 0.5:
       self.set_rect(rl.Rectangle(self._rect.x, self._rect.y, self._rect.width, height))
 
@@ -81,18 +88,18 @@ class CurrentModelInfo(Widget):
     self.current_model_text.set_position(x, y + 68 - 25)
     self.current_model_text.render()
 
-    row_y = y + 114 - 30
+    row_y = y + self._ACTIVE_BOTTOM
     if self._show_stock:
       self.stock_header.set_position(x, row_y)
       self.stock_header.render()
-      self.stock_text.set_position(x, row_y + 47)
+      self.stock_text.set_position(x, row_y + self._SUB_TEXT_OFFSET)
       self.stock_text.render()
-      row_y += self._STOCK_EXTRA
+      row_y += self._SUB_ROW
 
     self.info_header.set_position(x, row_y)
     self.info_header.render()
 
-    self.info_text.set_position(x, row_y + 47)
+    self.info_text.set_position(x, row_y + self._SUB_TEXT_OFFSET)
     self.info_text.render()
 
 LINK_MODE_LABELS = {"off": "off", "usb": "usb", "ios": "iOS", "wifi": "Wi-Fi"}
