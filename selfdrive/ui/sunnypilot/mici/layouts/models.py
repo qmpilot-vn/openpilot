@@ -69,11 +69,11 @@ class CurrentModelInfo(Widget):
     self.info_text.set_position(self._rect.x + 20, self._rect.y + 161 - 25)
     self.info_text.render()
 
-LINK_MODE_LABELS = {"off": "off", "usb": "usb", "ios": "iOS"}
+LINK_MODE_LABELS = {"off": "off", "usb": "usb", "ios": "iOS", "wifi": "Wi-Fi"}
 
 
 class AcceleratorLinkToggle(BigMultiToggle):
-  """Off / USB / iOS. Cycles on tap; only parked."""
+  """Off / USB / iOS / Wi-Fi. Cycles on tap; only parked."""
 
   def __init__(self):
     super().__init__(tr("jetlink"), [tr(LINK_MODE_LABELS[m]) for m in LINK_MODES])
@@ -225,7 +225,11 @@ class ModelsLayoutMici(NavScroller):
     self._was_downloading = is_downloading
 
     self.current_model_info.current_model_header.set_text(tr("active model"))
-    model_text = manager.activeBundle.displayName.lower() if manager.activeBundle.ref else f"{DEFAULT_MODEL} (Default)".lower()
+    driving_name = getattr(ui_state, "chestnut_model_name", "") if ui_state.chestnut_present else ""
+    if driving_name:
+      model_text = driving_name.lower()
+    else:
+      model_text = manager.activeBundle.displayName.lower() if manager.activeBundle.ref else f"{DEFAULT_MODEL} (Default)".lower()
     self.current_model_info.current_model_text.set_text(model_text)
     self.current_model_info.info_header.set_text(tr("cache size"))
     self.current_model_info.info_text.set_text(f"{ModelsLayout.calculate_cache_size():.2f} MB")

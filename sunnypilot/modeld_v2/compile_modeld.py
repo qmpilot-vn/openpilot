@@ -228,6 +228,8 @@ def make_supercombo_input_queues(input_shapes, frame_skip, device):
 
 PACKED_WARP_INPUTS = ['tfm', 'big_tfm']
 PACKED_POLICY_INPUTS = ['img_q', 'big_img_q', 'feat_q', 'desire_q', 'packed_npy_inputs']
+# Same policy kwargs the stock compiler jits with; model_adapters filters its queues by this.
+POLICY_INPUTS = ['feat_q', 'desire_q', 'desire', 'traffic_convention', 'action_t']
 
 
 def get_packed_npy_shapes(input_shapes, is_supercombo=False):

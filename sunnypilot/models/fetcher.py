@@ -140,6 +140,10 @@ class ModelFetcher:
     """
     url = url or self.MODEL_URL
     cache = cache or self.model_cache
+    if cache is self.chestnut_cache and (catalog := self._jetlink_catalog()) is not None:
+      cache.set(catalog)
+      cloudlog.debug("Big-model cache updated from jetlink's model index")
+      return self.model_parser.parse_models(catalog)
     try:
       response = requests.get(url, timeout=10)
 
@@ -154,9 +158,6 @@ class ModelFetcher:
       json_data = response.json()
       if cache is self.chestnut_cache:
         json_data = self._merge_newer_chestnut_catalogs(json_data)
-        from openpilot.sunnypilot import jetlink_adapter
-        if jetlink_adapter.should_extend_catalog():
-          json_data = jetlink_adapter.extend_catalog(json_data)
         json_data = {**json_data, self.CHESTNUT_MERGED_KEY: True}
       cache.set(json_data)
       cloudlog.debug("Successfully updated models cache")
@@ -172,6 +173,17 @@ class ModelFetcher:
       cloudlog.exception(f"Unexpected error fetching models: {e}")
 
     return None
+
+  def _jetlink_catalog(self) -> dict | None:
+    """Jetlink's model index when the link is on and no chestnut is fitted.
+
+    Link off, a chestnut, or a failed fetch keeps sunnypilot's list, including
+    the SPTGPLN1 catalogs this branch merges in.
+    """
+    from openpilot.sunnypilot import jetlink_adapter
+    if not jetlink_adapter.link_on() or not jetlink_adapter.lists_big_models():
+      return None
+    return jetlink_adapter.big_catalog(REQUIRED_JSON_VERSION)
 
   def _plain_artifact_published(self, bundle: dict) -> bool:
     """Only merge newer-catalog builds published in the runtime-independent SPTGPLN1 format."""

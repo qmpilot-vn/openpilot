@@ -365,3 +365,138 @@ class TestFusedRunModelPkl:
 
 def _noop_jit_tuple(**kwargs):
   return (None,)
+
+
+class TestNativeSptgpln1:
+  def test_comma4_warp_artifacts_present_and_valid(self):
+    from pathlib import Path
+    from openpilot.sunnypilot.modeld_v2.plain_artifact import is_plain_artifact, read_parts
+
+    models_dir = Path(modeld_module.__file__).resolve().parent / 'models'
+    expected_inputs = {
+      'big_driving_warp_1344x760_tinygrad.pkl': ['M_inv', 'input_frame'],
+      'big_driving_lightwarp_1344x760_tinygrad.pkl': ['M_inv', 'input_frame'],
+      'driving_warp_1344x760_tinygrad.pkl': ['M_inv', 'big_frame', 'frame'],
+      'driving_lightwarp_1344x760_tinygrad.pkl': ['M_inv', 'frame'],
+    }
+    for filename, want_inputs in expected_inputs.items():
+      path = models_dir / filename
+      assert is_plain_artifact(str(path)), f"missing or invalid SPTGPLN1 warp: {path}"
+      parts, _ = read_parts(str(path))
+      assert parts['run'][0]['input_names'] == want_inputs
+
+  @pytest.mark.parametrize("chestnut,with_light", [
+    (True, False),
+    (True, True),
+    (False, True),
+  ])
+  def test_native_init_and_run_packed_and_split_warps(self, chestnut, with_light, tmp_path, monkeypatch):
+    import base64
+    import pickle
+    import types
+    import numpy as np
+    from tinygrad.tensor import Tensor
+    from openpilot.system.hardware import hw
+    from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
+    import openpilot.sunnypilot.modeld_v2.plain_artifact as plain_artifact
+
+    cam_w, cam_h = 1344, 760
+    output_slices = {'plan': slice(0, 495), 'action': slice(495, 499)}
+    input_specs = {
+      'new_img': ((2, 6, 128, 256), 'uint8', 'AMD' if chestnut else 'QCOM'),
+      'desire': ((1, 8), 'float32', 'AMD' if chestnut else 'QCOM'),
+      'traffic_convention': ((1, 2), 'float32', 'AMD' if chestnut else 'QCOM'),
+      'action_t': ((1, 2), 'float32', 'AMD' if chestnut else 'QCOM'),
+      'state_img_q': ((1, 4), 'float32', 'AMD' if chestnut else 'QCOM'),
+    }
+    if with_light:
+      input_specs['light_img'] = ((1, 6, 128, 256), 'uint8', 'AMD' if chestnut else 'QCOM')
+
+    warp_calls = []
+    light_calls = []
+    model_calls = []
+
+    class FakeWarp:
+      def __init__(self, input_names, out_shape, log_list):
+        self.input_names = input_names
+        self._out_shape = out_shape
+        self._log = log_list
+
+      def __call__(self, **kwargs):
+        assert sorted(kwargs.keys()) == sorted(self.input_names)
+        self._log.append({k: v.numpy().copy() for k, v in kwargs.items()})
+        return Tensor(np.zeros(self._out_shape, dtype=np.uint8), device='CPU').realize()
+
+    def fake_model(output_buffers, **kwargs):
+      model_calls.append(set(kwargs.keys()))
+      output_buffers['outputs'].assign(Tensor(np.zeros((1, 499), dtype=np.float32), device='CPU')).realize()
+
+    fake_model_jits = {
+      'input_specs': input_specs,
+      'output_specs': {
+        'outputs': ((1, 499), 'float32', 'CPU'),
+        'next_state_img_q': ((1, 4), 'float32', 'CPU'),
+      },
+      'metadata': {
+        'output_shapes': {'outputs': (1, 499), 'next_state_img_q': (1, 4)},
+        'metadata': {'output_slices': base64.b64encode(pickle.dumps(output_slices)).decode('ascii')},
+      },
+      'run': fake_model,
+    }
+
+    def fake_load_plain_model(path, device_map=None, verify=False):
+      if 'driving_lightwarp_' in path:
+        names = ['M_inv', 'input_frame'] if 'big_' in path else ['M_inv', 'frame']
+        return {'run': FakeWarp(names, (1, 6, 128, 256), light_calls)}
+      if 'driving_warp_' in path:
+        names = ['M_inv', 'input_frame'] if 'big_' in path else ['M_inv', 'big_frame', 'frame']
+        return {'run': FakeWarp(names, (2, 6, 128, 256), warp_calls)}
+      return fake_model_jits
+
+    pkl_path = tmp_path / 'driving_native_tinygrad.pkl'
+    pkl_path.write_bytes(b'SPTGPLN1dummy')
+    bundle = DummyBundle(models=[DummyModel('supercombo', 'driving_native_tinygrad.pkl')], is_20hz=True, generation=12)
+
+    monkeypatch.setattr(modeld_module, 'TICI', False)
+    monkeypatch.setattr(modeld_module, 'get_active_bundle', lambda params=None, chestnut=False: bundle)
+    monkeypatch.setattr(hw.Paths, 'model_root', staticmethod(lambda: str(tmp_path)))
+    monkeypatch.setattr(plain_artifact, 'is_plain_artifact', lambda p: True)
+    monkeypatch.setattr(plain_artifact, 'load_plain_model', fake_load_plain_model)
+
+    state = ModelState(cam_w=cam_w, cam_h=cam_h, chestnut=chestnut)
+    assert state._native is True
+    assert ('light_tfm' in state.numpy_inputs) is with_light
+    assert ('light_img' in state.numpy_inputs) is False
+
+    warp_calls.clear()
+    light_calls.clear()
+    model_calls.clear()
+
+    yuv_size = get_nv12_info(cam_w, cam_h)[3]
+    road_buf = types.SimpleNamespace(data=bytearray(np.full(yuv_size, 33, dtype=np.uint8)))
+    wide_buf = types.SimpleNamespace(data=bytearray(np.full(yuv_size, 66, dtype=np.uint8)))
+    light_mat = np.arange(9, dtype=np.float32).reshape(3, 3)
+
+    state.parser = types.SimpleNamespace(parse_outputs=lambda d: d)
+    out = state.run(
+      {'img': road_buf, 'big_img': wide_buf},
+      {'img': np.eye(3, dtype=np.float32), 'big_img': np.eye(3, dtype=np.float32), 'light': light_mat},
+      {state.desire_key: np.zeros(8, dtype=np.float32),
+       'traffic_convention': np.array([1.0, 0.0], dtype=np.float32),
+       'action_t': np.array([0.2, 0.4], dtype=np.float32)},
+      prepare_only=False,
+    )
+    assert out is not None and 'action' in out
+    assert len(warp_calls) == 1
+    if chestnut:
+      assert np.all(warp_calls[0]['input_frame'][0] == 33)
+      assert np.all(warp_calls[0]['input_frame'][1] == 66)
+    else:
+      assert np.all(warp_calls[0]['frame'] == 33)
+      assert np.all(warp_calls[0]['big_frame'] == 66)
+    if with_light:
+      assert len(light_calls) == 1
+      assert np.allclose(light_calls[0]['M_inv'][0], light_mat)
+      assert 'light_img' in model_calls[0]
+    else:
+      assert light_calls == []
