@@ -115,10 +115,14 @@ class ModelsLayoutMici(NavScroller):
 
     self.jetlink_toggle = AcceleratorLinkToggle()
 
+    self.refresh_models_btn = BigButton(tr("refresh model list"))
+    self.refresh_models_btn.set_click_callback(self._refresh_models)
+
     self.cancel_download_btn = BigButton(tr("cancel download"))
     self.cancel_download_btn.set_click_callback(lambda: ui_state.params.remove("ModelManager_DownloadIndex"))
 
-    self.main_items = [self.current_model_info, self.select_model_btn, self.jetlink_toggle, self.cancel_download_btn]
+    self.main_items = [self.current_model_info, self.select_model_btn, self.jetlink_toggle,
+                       self.refresh_models_btn, self.cancel_download_btn]
     self._scroller.add_widgets(self.main_items)
 
   @property
@@ -157,15 +161,24 @@ class ModelsLayoutMici(NavScroller):
     default_btn.set_click_callback(self._select_default)
     folder_buttons.append(default_btn)
 
+    # Same folder set as the big-screen TreeOptionDialog: favorites first, then
+    # every catalog folder by newest bundle index. The old allow-list (release /
+    # master / favorites only) hid chestnut groups like "2026 Deep RL Models".
     for folder in sorted(folders.keys(), key=lambda f: max((bundle.index for bundle in folders[f]), default=-1), reverse=True):
-      if folder.lower() in ["release models", "master models", "favorites"]:
-        btn = BigButton(folder.lower())
-        btn.set_click_callback(lambda f=folder: self._select_folder(f))
-        if folder.lower() == "favorites":
-          folder_buttons.insert(0, btn)
-        else:
-          folder_buttons.append(btn)
+      if not folder:
+        continue
+      label = folder.lower()
+      btn = BigButton(label)
+      btn.set_click_callback(lambda f=folder: self._select_folder(f))
+      if folder.lower() == "favorites":
+        folder_buttons.insert(0, btn)
+      else:
+        folder_buttons.append(btn)
     self._show_selection_view(folder_buttons, self._reset_main_view)
+
+  def _refresh_models(self):
+    ui_state.params.put("ModelManager_LastSyncTime", 0)
+    ui_state.params.put("ModelManager_LastSyncTimeChestnut", 0)
 
   def _select_model(self, bundle):
     ui_state.params.put("ModelManager_DownloadIndex", bundle.index)
@@ -225,14 +238,18 @@ class ModelsLayoutMici(NavScroller):
     self._was_downloading = is_downloading
 
     self.current_model_info.current_model_header.set_text(tr("active model"))
-    driving_name = getattr(ui_state, "chestnut_model_name", "") if ui_state.chestnut_present else ""
-    if driving_name:
-      model_text = driving_name.lower()
-    else:
-      model_text = manager.activeBundle.displayName.lower() if manager.activeBundle.ref else f"{DEFAULT_MODEL} (Default)".lower()
+    stock_name = manager.activeBundle.displayName.lower() if manager.activeBundle.ref else f"{DEFAULT_MODEL} (Default)".lower()
+    # Prefer the chestnut big-model selection whenever one is stored, so the
+    # picker still shows Fairy Tale / Warthog / etc. with the eGPU unplugged.
+    driving_name = (getattr(ui_state, "chestnut_model_name", "") or "").strip()
+    model_text = driving_name.lower() if driving_name else stock_name
     self.current_model_info.current_model_text.set_text(model_text)
-    self.current_model_info.info_header.set_text(tr("cache size"))
-    self.current_model_info.info_text.set_text(f"{ModelsLayout.calculate_cache_size():.2f} MB")
+    if driving_name and driving_name.lower() != stock_name:
+      self.current_model_info.info_header.set_text(tr("stock model"))
+      self.current_model_info.info_text.set_text(stock_name)
+    else:
+      self.current_model_info.info_header.set_text(tr("cache size"))
+      self.current_model_info.info_text.set_text(f"{ModelsLayout.calculate_cache_size():.2f} MB")
 
     jetlink = ui_state.jetlink
     if jetlink is not None and (jetlink.enabled or jetlink.present or jetlink.progress):
