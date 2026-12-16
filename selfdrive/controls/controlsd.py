@@ -33,10 +33,11 @@ State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
 
-# Custom-model curvature: +5% winding, -5% sharp turn (steer > 150 deg)
-# Applied to PMV2, TCPMV3 (The Cool Peoples Model v3), FM (Firehose Model),
-# and OPMV3 (Off Policy Model v3).
-CURVATURE_TUNE_MODELS = {"PMV2", "TCPMV3", "FM", "OPMV3"}
+# Staging curvature tune, also used for the chestnut big model on tai:
+# +5% on a winding road, -5% when the wheel is past 150 deg.
+# PMV2, TCPMV3 (The Cool Peoples Model v3), FM (Firehose Model),
+# OPMV3 (Off Policy Model v3), and CTMV2 (Cinque Terre Model V2).
+CURVATURE_TUNE_MODELS = {"PMV2", "TCPMV3", "FM", "OPMV3", "CTMV2"}
 PMV2_WINDING_CURVATURE_BOOST = 1.05
 PMV2_SHARP_STEER_DEG = 150.0
 PMV2_SHARP_CURVATURE_SCALE = 0.95
@@ -91,9 +92,14 @@ class Controls(ControlsExt, ModelStateBase):
     self.desired_curvature = 0.0
     self.lane_centering = LaneCenteringController()
 
-    active_bundle = get_active_bundle(self.params)
+    # Chestnut owns the big driving model when present; fall back to the on-device bundle.
+    # The big model takes staging's winding/sharp curve even when its short name
+    # is not one of the named small-model bundles.
+    active_chestnut = get_active_bundle(self.params, chestnut=True)
+    active_bundle = active_chestnut or get_active_bundle(self.params)
+    self.curvature_tune_model = active_bundle.internalName if active_bundle is not None else None
     self.use_curvature_tune_model = (
-      active_bundle is not None and active_bundle.internalName in CURVATURE_TUNE_MODELS
+      active_chestnut is not None or self.curvature_tune_model in CURVATURE_TUNE_MODELS
     )
     self.lat_smooth_seconds = get_lat_smooth_seconds(active_bundle)
 

@@ -35,3 +35,41 @@ _mod.__file__ = str(_so)
 _mod.__loader__ = _spec.loader
 _mod.__spec__ = _spec
 sys.modules[__name__] = _mod
+
+# The packed controller keeps reengage. This wrapper feeds the plan-driven
+# torque boost for every VinFast before that controller runs.
+from opendbc.car.vinfast import steer_torque as _steer_torque
+
+_CarControllerImpl = _mod.CarController
+
+
+class CarController:
+  def __init__(self, *args, **kwargs):
+    self._impl = _CarControllerImpl(*args, **kwargs)
+    self._adaptive_torque = True
+
+  def _update_adaptive_torque(self, CC, CC_SP, CS):
+    try:
+      out = getattr(CS, "out", CS)
+      plan_accel, lane_change = _steer_torque.hint_from_params(getattr(CC_SP, "params", None))
+      _steer_torque.ADAPTIVE_TORQUE.update(
+        lat_active=bool(getattr(CC, "latActive", False)),
+        cmd_deg=float(CC.actuators.steeringAngleDeg),
+        actual_deg=float(out.steeringAngleDeg),
+        plan_accel=plan_accel,
+        lane_change=lane_change,
+        steering_pressed=bool(out.steeringPressed),
+      )
+    except (TypeError, ValueError, AttributeError):
+      _steer_torque.ADAPTIVE_TORQUE.boost = 0.0
+
+  def update(self, CC, CC_SP, CS, now_nanos):
+    if self._adaptive_torque:
+      self._update_adaptive_torque(CC, CC_SP, CS)
+    return self._impl.update(CC, CC_SP, CS, now_nanos)
+
+  def __getattr__(self, name):
+    return getattr(self._impl, name)
+
+
+_mod.CarController = CarController
