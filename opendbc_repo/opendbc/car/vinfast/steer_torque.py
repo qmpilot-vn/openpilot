@@ -57,7 +57,7 @@ def torque_factor(apply_angle, lat_active, car_fingerprint) -> float:
   return min_tf + (max_tf - min_tf) * (abs_angle / max_angle)
 
 
-# Plan-driven Torq_Fact_Req boost for the VF6 platform.
+# Plan-driven Torq_Fact_Req boost for every VinFast platform.
 #
 # At the angle-keyed 0.5-0.55 floor the VF6 EPS reaches 24-48% of AOLReq below 35°
 # and its motor torque sits near 0.1 Nm (36ee93bfc09fde71 00000063/0000014f/00000150/00000148),

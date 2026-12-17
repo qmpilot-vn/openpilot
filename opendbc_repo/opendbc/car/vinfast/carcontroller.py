@@ -43,7 +43,6 @@ from pathlib import Path as _Path
 
 from opendbc.car.vinfast import steer_torque
 from opendbc.car.vinfast.reengage import LEAD_CLASS_CLOSING, LEAD_CLASS_CRITICAL, VinFastReengage
-from opendbc.car.vinfast.steer_torque import is_vf6_platform
 
 # VF6 / VF7 Plus / VF8 Plus share the FCAM InfoCAN leads and the hybrid ACC path.
 VF6_PLATFORM = {"VINFAST_VF6", "VINFAST_VF7_PLUS", "VINFAST_VF8_PLUS"}
@@ -174,7 +173,7 @@ class CarController:
     self._leave_far_drel = LEAVE_FAR_DREL_M.get(fingerprint)
     self._creep_stop_latches = fingerprint in CREEP_STOP_LATCH_FINGERPRINTS
     self._stop_follow = fingerprint in STOP_FOLLOW_FINGERPRINTS
-    self._adaptive_torque = is_vf6_platform(fingerprint)
+    self._adaptive_torque = True
 
   def _update_adaptive_torque(self, CC, CC_SP, CS):
     try:
