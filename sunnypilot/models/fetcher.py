@@ -120,12 +120,13 @@ class ModelCache:
 
 
 class ModelFetcher:
-  """Handles fetching and caching of model data from remote source"""
-  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v22.json"
-  CHESTNUT_CATALOG_TEMPLATE = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_chestnut_v{version}.json"
-  CHESTNUT_CATALOG_VERSION = 25
-  MODEL_URL_CHESTNUT = CHESTNUT_CATALOG_TEMPLATE.format(version=CHESTNUT_CATALOG_VERSION)
-  CHESTNUT_MERGED_KEY = "chestnutPlainMerged"
+  """Handles fetching and caching of model data from remote source.
+
+  Catalog URLs and selector version match sunnypilot staging
+  (driving_models_v27.json / driving_models_chestnut_v28.json, selector 21).
+  """
+  MODEL_URL = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_v27.json"
+  MODEL_URL_CHESTNUT = "https://raw.githubusercontent.com/sunnypilot/sunnypilot-models/refs/heads/gh-pages/docs/driving_models_chestnut_v28.json"
   CHESTNUT_INDEX_OFFSET = 10000
 
   def __init__(self, params: Params):
@@ -156,9 +157,6 @@ class ModelFetcher:
       response.raise_for_status()
 
       json_data = response.json()
-      if cache is self.chestnut_cache:
-        json_data = self._merge_newer_chestnut_catalogs(json_data)
-        json_data = {**json_data, self.CHESTNUT_MERGED_KEY: True}
       cache.set(json_data)
       cloudlog.debug("Successfully updated models cache")
       return self.model_parser.parse_models(json_data)
@@ -177,67 +175,12 @@ class ModelFetcher:
   def _jetlink_catalog(self) -> dict | None:
     """Jetlink's model index when the link is on and no chestnut is fitted.
 
-    Link off, a chestnut, or a failed fetch keeps sunnypilot's list, including
-    the SPTGPLN1 catalogs this branch merges in.
+    Link off, a chestnut, or a failed fetch keeps sunnypilot's list.
     """
     from openpilot.sunnypilot import jetlink_adapter
     if not jetlink_adapter.link_on() or not jetlink_adapter.lists_big_models():
       return None
     return jetlink_adapter.big_catalog(REQUIRED_JSON_VERSION)
-
-  def _plain_artifact_published(self, bundle: dict) -> bool:
-    """Only merge newer-catalog builds published in the runtime-independent SPTGPLN1 format."""
-    models = bundle.get("models") or []
-    url = ((models[0].get("artifact") or {}).get("download_uri") or {}).get("url") if models else None
-    if not url:
-      return False
-    try:
-      response = requests.get(url, headers={"Range": "bytes=0-7"}, timeout=8, allow_redirects=True)
-      return response.status_code in (200, 206) and response.content[:8] == b"SPTGPLN1"
-    except RequestException:
-      return False
-
-  def _merge_newer_chestnut_catalogs(self, base: dict) -> dict:
-    """Keep the v25 builds this runtime runs, and append newer SPTGPLN1 models from later catalogs.
-
-    Newer entries are preferred from the newest catalog first and verified to be SPTGPLN1 so
-    incompatible tinygrad pickles (like v27) and removed files (like v26) are skipped.
-    """
-    bundles = list(base.get("bundles") or [])
-    base_refs = {bundle.get("ref") for bundle in bundles}
-    newer_catalogs: list[dict] = []
-    for version in range(self.CHESTNUT_CATALOG_VERSION + 1, self.CHESTNUT_CATALOG_VERSION + 11):
-      url = self.CHESTNUT_CATALOG_TEMPLATE.format(version=version)
-      try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 404:
-          break
-        response.raise_for_status()
-        newer_catalogs.append(response.json())
-      except Exception as e:
-        cloudlog.warning(f"chestnut catalog v{version} probe stopped: {e}")
-        break
-
-    picked: dict[str, dict] = {}
-    for newer in reversed(newer_catalogs):
-      for bundle in newer.get("bundles") or []:
-        ref = bundle.get("ref")
-        if not ref or ref in base_refs or ref in picked or bundle.get("is_big") is False:
-          continue
-        if not self._plain_artifact_published(bundle):
-          cloudlog.warning(f"skipping {bundle.get('display_name')}: not a published SPTGPLN1 artifact")
-          continue
-        picked[ref] = {**bundle, "minimum_selector_version": str(REQUIRED_JSON_VERSION)}
-
-    added = []
-    next_index = max((int(b.get("index", 0)) for b in bundles), default=-1) + 1
-    for bundle in sorted(picked.values(), key=lambda b: int(b.get("index", 0))):
-      bundles.append({**bundle, "index": next_index})
-      next_index += 1
-      added.append(bundle.get("display_name"))
-    if added:
-      cloudlog.warning(f"chestnut catalog merged ({len(added)}): {', '.join(added)}")
-    return {**base, "bundles": bundles}
 
   def _bundles(self, cache: ModelCache, url: str, index_offset: int = 0, fresh_key: str | None = None) -> list[custom.ModelManagerSP.ModelBundle]:
     cached_data, is_expired = cache.get()
@@ -271,7 +214,7 @@ class ModelFetcher:
 
   def get_chestnut_bundles(self) -> list[custom.ModelManagerSP.ModelBundle]:
     """Big driving models compiled for the chestnut eGPU."""
-    return self._bundles(self.chestnut_cache, self.MODEL_URL_CHESTNUT, self.CHESTNUT_INDEX_OFFSET, fresh_key=self.CHESTNUT_MERGED_KEY)
+    return self._bundles(self.chestnut_cache, self.MODEL_URL_CHESTNUT, self.CHESTNUT_INDEX_OFFSET)
 
 if __name__ == "__main__":
   params = Params()

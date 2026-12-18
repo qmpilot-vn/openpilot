@@ -250,7 +250,7 @@ def get_packed_npy_shapes(input_shapes, is_supercombo=False):
   return shapes, sizes
 
 
-def make_packed_input_queues(input_shapes, frame_skip, device, is_supercombo=False):
+def make_packed_input_queues(input_shapes, frame_skip, device, is_supercombo=False, warp_device=None):
   """Queues for pkls where warp and run_policy are separate top-level jits and the
   policy's numpy inputs are packed into a single 'packed_npy_inputs' buffer."""
   road_key = next((k for k in sorted(input_shapes) if 'img' in k and 'big' not in k), None)
@@ -274,15 +274,21 @@ def make_packed_input_queues(input_shapes, frame_skip, device, is_supercombo=Fal
   for (k, s), v in zip(shapes.items(), views, strict=True):
     npy[k] = v.reshape(s)
 
+  warp_dev = warp_device or device
   input_queues = {
     'img_q': Tensor(np.zeros(img_buf_shape, dtype=np.uint8), device=device).contiguous().realize(),
     'big_img_q': Tensor(np.zeros(img_buf_shape, dtype=np.uint8), device=device).contiguous().realize(),
     'desire_q': Tensor(np.zeros((frame_skip * desire_shape[1], desire_shape[0], desire_shape[2]), dtype=np.float32),
                        device=device).contiguous().realize(),
-    'packed_npy_inputs': Tensor(packed, device='NPY').realize(),
-    'tfm': Tensor(npy['tfm'], device='NPY').realize(),
-    'big_tfm': Tensor(npy['big_tfm'], device='NPY').realize(),
+    # Keep packed policy inputs + tfm on the warp/model device, not NPY.
+    # HCQGraph cannot take host NPY buffers as graph inputs (no va_addr).
+    # numpy_inputs still own the writable views; modeld copies them into these
+    # realized device buffers via allocator._copyin each frame.
+    'packed_npy_inputs': Tensor(packed, device=device).contiguous().realize(),
+    'tfm': Tensor(npy['tfm'], device=warp_dev).contiguous().realize(),
+    'big_tfm': Tensor(npy['big_tfm'], device=warp_dev).contiguous().realize(),
   }
+  npy['_packed'] = packed
 
   if (fb := input_shapes.get('features_buffer')) is not None:
     feat_dim = math.prod(fb[2:])
