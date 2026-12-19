@@ -224,3 +224,37 @@ def test_highway_does_not_accelerate_into_a_slower_lead():
                     _scene(25.0, 35.0, 0.8, lead_status=True, d_rel=40.0, v_lead=20.0))
   assert planner.output_a_target < 0.15
   assert planner.mpc.source != LongitudinalPlanSource.e2e
+
+
+def test_vinfast_highway_mpc_does_not_wind_up_past_accel_cap():
+  # VF9 highway cap is 0.55 m/s^2; VF6 stays capped at 0.40 m/s^2.
+  vf9 = _settle(_planner("VINFAST_VF9", init_v=25.0), _scene(25.0, 35.0, 0.0), frames=40)
+  assert vf9.output_a_target == pytest.approx(0.55, abs=0.05)
+  assert vf9.a_desired <= 0.60
+  # Open-loop steady state with tau=2s and a=0.55 is ~0.73 m/s after 2s (vs >2 m/s windup before).
+  assert vf9.v_desired_filter.x - 25.0 < 1.0
+
+  vf6 = _settle(_planner("VINFAST_VF6", init_v=25.0), _scene(25.0, 35.0, 0.0), frames=40)
+  assert vf6.output_a_target == pytest.approx(0.40, abs=0.05)
+  assert vf6.a_desired <= 0.45
+
+
+def test_highway_mild_e2e_chatter_does_not_snap():
+  planner = _settle(_planner("VINFAST_VF9", init_v=25.0), _scene(25.0, 33.0, 0.0), frames=30)
+  prev = planner.output_a_target
+  max_step = 0.0
+  for i in range(20):
+    e2e_a = -0.18 if i % 2 == 0 else -0.12
+    planner.update(_scene(25.0, 33.0, e2e_a))
+    max_step = max(max_step, abs(planner.output_a_target - prev))
+    prev = planner.output_a_target
+  assert max_step <= 0.10
+
+
+def test_highway_timid_gas_prob_still_climbs_open_road():
+  sm = _scene(25.0, 33.0, 0.0)
+  sm['modelV2'].meta.disengagePredictions.gasPressProbs = [0.2, 0.2, 0.2]
+  planner = _settle(_planner("VINFAST_VF9", init_v=25.0), sm, frames=30)
+  assert planner.allow_throttle
+  assert planner.output_a_target > 0.40
+
