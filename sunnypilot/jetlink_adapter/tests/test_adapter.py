@@ -113,6 +113,36 @@ class TestAdapter(ParamsDir):
     with mock.patch.dict(sys.modules, {constants.__name__: constants}):
       assert self.adapter().model_constants() is constants.ModelConstants
 
+  def test_native_reset_holds_both_state_buffers(self):
+    live, idle, desire = object(), object(), object()
+    small = SimpleNamespace(
+      _state_pairs={'state': 'next_state'},
+      input_queues={'state': live, 'desire': desire},
+      _native_outputs={'next_state': idle, 'outputs': object()},
+      prev_desire=object(),
+    )
+    captured = {}
+
+    def fake_reset(queues, arrays, prev_desire=None):
+      captured['queues'] = list(queues)
+      captured['arrays'] = arrays
+      captured['prev'] = prev_desire
+      return lambda: None
+
+    warp = ModuleType('jetlink.openpilot.warp')
+    warp.reset_queues = fake_reset
+    with mock.patch.dict(sys.modules, {'jetlink.openpilot.warp': warp}):
+      reset = self.adapter().small_reset(small)
+    assert reset is not None
+    # After a frame the two tensors swap dicts. The reset still holds both.
+    small.input_queues['state'], small._native_outputs['next_state'] = idle, live
+    assert captured['queues'] == [live, idle]
+    assert captured['prev'] is small.prev_desire
+    assert desire not in captured['queues']
+
+  def test_other_small_models_stay_with_jetlink(self):
+    assert self.adapter().small_reset(SimpleNamespace(input_queues={})) is None
+
 
 def messages(enabled=False, mads=False):
   return {'carState': SimpleNamespace(), 'carControl': SimpleNamespace(enabled=enabled),
