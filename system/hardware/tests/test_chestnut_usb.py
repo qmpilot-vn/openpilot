@@ -1,6 +1,9 @@
 """Staging chestnut USB package: firmware pin, image, and recovery guards."""
 import hashlib
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -11,6 +14,22 @@ from openpilot.system.hardware.chestnut.usb_boot import chestnut_product, flash_
 CHESTNUT_DIR = Path(__file__).resolve().parents[1] / "chestnut"
 FIRMWARE = CHESTNUT_DIR / "firmware_wrapped.bin"
 KEEP_AWAKE = CHESTNUT_DIR / "usbhub_keepawake.sh"
+
+
+def test_usb_boot_finds_openpilot_without_pythonpath():
+  env = os.environ.copy()
+  env.pop("PYTHONPATH", None)
+  boot = CHESTNUT_DIR / "usb_boot.py"
+  proc = subprocess.run(
+    [sys.executable, str(boot)],
+    cwd="/tmp",
+    env=env,
+    capture_output=True,
+    text=True,
+    timeout=10,
+  )
+  assert proc.returncode == 0, proc.stderr
+  assert "No module named 'openpilot'" not in proc.stderr
 
 
 def test_firmware_pin_matches_bundled_image():

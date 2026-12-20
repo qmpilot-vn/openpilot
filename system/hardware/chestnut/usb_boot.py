@@ -14,10 +14,17 @@ import sys
 import time
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+# launch runs this under sudo, which drops PYTHONPATH. Resolve the tree from
+# this file so other devices can import openpilot and flash on boot.
+ROOT = HERE.parents[2]
+for path in (str(ROOT), "/data/pydeps"):
+  if path not in sys.path:
+    sys.path.insert(0, path)
+
 from openpilot.common.hardware.usb import CHESTNUT_FW_VERSION, CHESTNUT_USB_PRODUCT
 from openpilot.system.hardware.chestnut import usb3
 
-HERE = Path(__file__).resolve().parent
 FLASH = HERE / "flash.py"
 USB3 = HERE / "usb3.py"
 
