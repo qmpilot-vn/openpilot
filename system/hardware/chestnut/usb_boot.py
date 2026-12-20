@@ -84,8 +84,9 @@ def main() -> int:
     return 0
   usb3.run_keepawake()
   flash_if_needed()
-  recover_usb3()
-  start_watcher()
+  # Temporary: wait_for_chestnut and recover_usb3 stay off on this install
+  # build so launch can reach manager without the USB 3 recover wait.
+  usb3.log("usb_boot skip wait_for_chestnut and recover")
   return 0
 
 

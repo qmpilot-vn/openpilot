@@ -1,3 +1,7 @@
+qmpilot 2026.12.20-02 (2026-12-20)
+========================
+* Tạm bỏ chờ chestnut và recover USB 3 lúc boot để máy vào openpilot ngay.
+
 qmpilot 2026.12.20-01 (2026-12-20)
 ========================
 * C4 trả xung CPU cụm lớn về 2.65 GHz khi carrot đã hạ trần lúc boot.
