@@ -158,6 +158,9 @@ class _CCOverride:
     return getattr(self._cc, name)
 
 
+# Keep the packed controller. The shim published it as CarController.
+CarControllerImpl = _mod.CarController
+
 class CarController:
   def __init__(self, *args, **kwargs):
     self._impl = CarControllerImpl(*args, **kwargs)
@@ -261,9 +264,15 @@ class CarController:
     return new_actuators, can_sends
 
   def __getattr__(self, name):
-    return getattr(self._impl, name)
+    impl = self.__dict__.get("_impl")
+    if impl is None:
+      raise AttributeError(name)
+    return getattr(impl, name)
 
 
 from opendbc.car.vinfast.long_gate import wrap_car_controller as _wrap_car_controller
 
-_mod.CarController = _wrap_car_controller(_mod.CarController, __name__)
+# Wrap the Python controller, not the packed class. The packed class never
+# updates the torque boost, and wrapping it left CarControllerImpl undefined
+# as soon as the Python class was published.
+_mod.CarController = _wrap_car_controller(CarController, __name__)
