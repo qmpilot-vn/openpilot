@@ -39,7 +39,10 @@ TURN_HEAD_DEG = 5.0
 SHORT_PATH_M = 5.0
 SHORT_TURN_HEAD_DEG = 8.0
 TURN_HOLD_S = 0.20
-STRAIGHT_RATE = 0.05
+# 00000222 796.4 s: pulling 0.010 to zero at 0.05 /s took 0.2 s and the VF6
+# wheel ran on to 14 deg, then snapped back at about 115 deg/s. 0.02 /s takes
+# 0.5 s for that same pull.
+STRAIGHT_RATE = 0.02
 TURN_RATE = 0.08
 
 PARAM = "VfStopStraight"

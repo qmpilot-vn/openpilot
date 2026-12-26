@@ -123,7 +123,8 @@ class ControlsExt(ModelStateBase):
     CC_SP.intelligentCruiseButtonManagement.vTarget = icbm_src.vTarget
 
     if self.CP.brand == "vinfast":
-      vinfast_lat_hint.fill_params(CC_SP, sm['modelV2'], sm['carState'])
+      vinfast_lat_hint.fill_params(CC_SP, sm['modelV2'], sm['carState'],
+                                   plan_accel=float(sm['longitudinalPlan'].aTarget))
 
     return CC_SP
 
