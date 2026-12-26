@@ -36,11 +36,17 @@ def lane_change_active(model_v2, car_state) -> bool:
   return (car_state.leftBlinker or car_state.rightBlinker) and car_state.vEgo > BLINKER_MIN_SPEED
 
 
-def fill_params(CC_SP, model_v2, car_state) -> None:
-  params = CC_SP.init('params', 2)
+def fill_params(CC_SP, model_v2, car_state, plan_accel=None) -> None:
+  params = CC_SP.init('params', 3 if plan_accel is not None else 2)
   params[0].key = "VfPlanLatAccel"
   params[0].type = custom.CarControlSP.ParamType.float
   params[0].value = f"{plan_sustained_accel(model_v2):.3f}".encode()
   params[1].key = "VfLaneChange"
   params[1].type = custom.CarControlSP.ParamType.bool
   params[1].value = b"1" if lane_change_active(model_v2, car_state) else b"0"
+  # Reengage stop-follow needs the planner accel. carControl.actuators.accel is
+  # the standstill hold (-1.4) and never opens that path.
+  if plan_accel is not None:
+    params[2].key = "VfPlanAccel"
+    params[2].type = custom.CarControlSP.ParamType.float
+    params[2].value = f"{float(plan_accel):.3f}".encode()

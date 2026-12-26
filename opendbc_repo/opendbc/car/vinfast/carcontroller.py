@@ -69,6 +69,21 @@ STOP_FOLLOW_FINGERPRINTS = VF6_PLATFORM | {"VINFAST_VF8", "VINFAST_VF8_ECO", "VI
 CREEP_STOP_LATCH_FINGERPRINTS = VF6_PLATFORM
 
 
+def _planner_accel(CC, CC_SP) -> float:
+  """Planner aTarget when controlsd published it; otherwise the long command."""
+  for p in getattr(CC_SP, "params", None) or ():
+    key = p.get("key") if isinstance(p, dict) else getattr(p, "key", None)
+    value = p.get("value") if isinstance(p, dict) else getattr(p, "value", None)
+    if isinstance(value, (bytes, bytearray)):
+      value = value.decode("utf-8", "ignore")
+    if key == "VfPlanAccel":
+      try:
+        return float(value)
+      except (TypeError, ValueError):
+        break
+  return float(getattr(getattr(CC, "actuators", None), "accel", 0.0))
+
+
 def _reengage_enabled() -> bool:
   """Vehicle-tab toggle. Missing key stays on; get_bool would read that as off."""
   try:
@@ -158,6 +173,9 @@ class _CCOverride:
     return getattr(self._cc, name)
 
 
+# Keep the packed controller. The shim published it as CarController.
+CarControllerImpl = _mod.CarController
+
 class CarController:
   def __init__(self, *args, **kwargs):
     self._impl = CarControllerImpl(*args, **kwargs)
@@ -214,7 +232,7 @@ class CarController:
       sonar_active=bool(getattr(CS, "sonar_active", False)),
       sonar_front=int(getattr(CS, "sonar_front_inner", 0) or 0),
       sonar_corner=int(getattr(CS, "sonar_front_outer", 0) or 0),
-      planner_accel=float(getattr(getattr(CC, "actuators", None), "accel", 0.0)),
+      planner_accel=_planner_accel(CC, CC_SP),
       creep_enabled=self._creep_enabled,
       lead_distance_bars=int(getattr(getattr(CC, "hudControl", None), "leadDistanceBars", 2) or 2),
       gap_offset=self._creep_gap_offset,
@@ -261,9 +279,15 @@ class CarController:
     return new_actuators, can_sends
 
   def __getattr__(self, name):
-    return getattr(self._impl, name)
+    impl = self.__dict__.get("_impl")
+    if impl is None:
+      raise AttributeError(name)
+    return getattr(impl, name)
 
 
 from opendbc.car.vinfast.long_gate import wrap_car_controller as _wrap_car_controller
 
-_mod.CarController = _wrap_car_controller(_mod.CarController, __name__)
+# Wrap the Python controller, not the packed class. The packed class never
+# updates the torque boost, and wrapping it left CarControllerImpl undefined
+# as soon as the Python class was published.
+_mod.CarController = _wrap_car_controller(CarController, __name__)
