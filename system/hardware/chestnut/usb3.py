@@ -33,6 +33,7 @@ PID = "0001"
 USBDEVFS_CONTROL = 0xC0185500
 MAX_ATTEMPTS = 2
 POLL_INTERVAL_S = 5.0
+BOOT_RECOVER_S = 10.0
 LOG_PATH = Path("/tmp/chestnut-usb3.log")
 LOCK_PATH = Path("/tmp/chestnut-usb3.lock")
 _HERE = Path(__file__).resolve().parent
@@ -153,13 +154,15 @@ def open_chestnut(devnode: str, timeout_s: float = 12.0) -> int | None:
   return None
 
 
-def wait_for_chestnut(timeout_s: float = 40.0) -> dict | None:
+def wait_for_chestnut(timeout_s: float = BOOT_RECOVER_S) -> dict | None:
+  if timeout_s <= 0.0:
+    return find_chestnut()
   deadline = time.monotonic() + timeout_s
   while time.monotonic() < deadline:
     info = find_chestnut()
     if info is not None and (info["speed"] >= 5000 or has_superspeed_hub()):
       return info
-    time.sleep(0.4)
+    time.sleep(min(0.4, max(0.0, deadline - time.monotonic())))
   return find_chestnut()
 
 
@@ -188,7 +191,7 @@ def run_keepawake() -> None:
       return
 
 
-def recover_once() -> str:
+def recover_once(deadline: float | None = None) -> str:
   """Attempt one USB 2 -> USB 3 recovery. Returns status string."""
   if is_onroad():
     return "skip_onroad"
@@ -202,10 +205,15 @@ def recover_once() -> str:
     return "skip_claimed"
   if not has_superspeed_hub():
     return "skip_no_ss_hub"
+  if deadline is not None and time.monotonic() >= deadline:
+    return "error"
 
   log(f"Detected Chestnut at USB {info['speed']}M ({info['sysname']} {info['devnode']}); triggering soft-reset to USB 3")
 
-  fd = open_chestnut(info["devnode"])
+  open_timeout = 12.0
+  if deadline is not None:
+    open_timeout = max(0.2, min(12.0, deadline - time.monotonic()))
+  fd = open_chestnut(info["devnode"], timeout_s=open_timeout)
   if fd is None:
     return "error"
 
@@ -231,12 +239,14 @@ def recover_once() -> str:
   finally:
     os.close(fd)
 
-  # Wait up to 6s for SuperSpeed re-enumeration.
+  # Wait up to 6s for SuperSpeed re-enumeration, and never past the boot deadline.
   fallback_sent = False
-  deadline = time.monotonic() + 6.0
+  reenum_deadline = time.monotonic() + 6.0
+  if deadline is not None:
+    reenum_deadline = min(reenum_deadline, deadline)
   t_start = time.monotonic()
-  while time.monotonic() < deadline:
-    time.sleep(0.5)
+  while time.monotonic() < reenum_deadline:
+    time.sleep(min(0.5, max(0.0, reenum_deadline - time.monotonic())))
     cur = find_chestnut()
     if cur is not None and cur["speed"] >= 5000:
       ltssm = -1
@@ -318,16 +328,17 @@ def main() -> int:
     import threading
     threading.Thread(target=sample_boot, args=("watch",), daemon=True).start()
     return watch_loop()
-  sample_boot("once", 8.0)
+  deadline = time.monotonic() + BOOT_RECOVER_S
   if not is_onroad():
-    wait_for_chestnut()
-  res = recover_once()
+    wait_for_chestnut(timeout_s=max(0.0, deadline - time.monotonic()))
+  res = recover_once(deadline=deadline)
   if res in ("absent", "error", "skip_no_ss_hub") and not is_onroad():
     # udev and the external hub can still be settling when continue.sh starts.
-    deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline and res not in ("recovered", "already_usb3", "skip_onroad", "skip_claimed"):
-      time.sleep(1.0)
-      res = recover_once()
+      time.sleep(min(0.4, max(0.0, deadline - time.monotonic())))
+      if time.monotonic() >= deadline:
+        break
+      res = recover_once(deadline=deadline)
   log(f"--once result {res}")
   if "--verbose" in sys.argv:
     print(res)

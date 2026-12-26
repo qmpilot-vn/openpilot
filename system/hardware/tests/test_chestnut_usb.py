@@ -87,6 +87,24 @@ def test_flash_if_needed_skips_absent_chestnut():
   run.assert_not_called()
 
 
+def test_boot_recover_budget_is_ten_seconds():
+  assert usb3.BOOT_RECOVER_S == 10.0
+  assert usb3.wait_for_chestnut.__defaults__[0] == 10.0
+
+
+def test_recover_usb3_absent_chestnut_stops_within_budget():
+  from openpilot.system.hardware.chestnut.usb_boot import recover_usb3
+  with mock.patch.object(usb3, "is_onroad", return_value=False), \
+       mock.patch.object(usb3, "find_chestnut", return_value=None), \
+       mock.patch.object(usb3, "has_superspeed_hub", return_value=False), \
+       mock.patch.object(usb3, "log"):
+    t0 = __import__("time").monotonic()
+    res = recover_usb3()
+    elapsed = __import__("time").monotonic() - t0
+  assert res == "absent"
+  assert elapsed < 11.0
+
+
 def test_chestnut_product_reads_sysfs(tmp_path):
   syspath = tmp_path / "4-1.1"
   syspath.mkdir()

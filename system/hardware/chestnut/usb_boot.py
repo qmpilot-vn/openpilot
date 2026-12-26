@@ -62,14 +62,18 @@ def flash_if_needed() -> None:
 
 
 def recover_usb3() -> str:
+  deadline = time.monotonic() + usb3.BOOT_RECOVER_S
   if not usb3.is_onroad():
-    usb3.wait_for_chestnut()
-  res = usb3.recover_once()
-  if res in ("absent", "error", "skip_no_ss_hub") and not usb3.is_onroad():
-    deadline = time.monotonic() + 20.0
-    while time.monotonic() < deadline and res not in ("recovered", "already_usb3", "skip_onroad", "skip_claimed"):
-      time.sleep(1.0)
-      res = usb3.recover_once()
+    usb3.wait_for_chestnut(timeout_s=max(0.0, deadline - time.monotonic()))
+  res = usb3.recover_once(deadline=deadline)
+  retryable = ("absent", "error", "skip_no_ss_hub")
+  while (res in retryable and not usb3.is_onroad()
+         and res not in ("recovered", "already_usb3", "skip_onroad", "skip_claimed")
+         and time.monotonic() < deadline):
+    time.sleep(min(0.4, max(0.0, deadline - time.monotonic())))
+    if time.monotonic() >= deadline:
+      break
+    res = usb3.recover_once(deadline=deadline)
   usb3.log(f"usb_boot recover {res}")
   return res
 
