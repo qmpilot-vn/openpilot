@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
+from openpilot.selfdrive.ui import vf_big_model_colors as big_colors
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -197,7 +198,16 @@ class HudRenderer(Widget):
       return
 
     loading = ui_state.chestnut_state == ChestnutState.LOADING
-    if loading:
+    # Jetlink (a phone or a Jetson) with its big model driving and the magenta switch on:
+    # the white chestnut tinted magenta, kept on screen for as long as it drives
+    magenta = (ui_state.jetlink_view is not None and ui_state.chestnut_state == ChestnutState.ACTIVE
+               and big_colors.magenta(ui_state.sm))
+    tint = (255, 255, 255)
+    if magenta:
+      icon = self._txt_chestnut
+      opacity = 1.0
+      tint = big_colors.TINT_RGB
+    elif loading:
       icon = self._txt_chestnut
       opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6.0))
     elif ui_state.chestnut_state in (ChestnutState.UNCOMPILED, ChestnutState.FAILED):
@@ -212,14 +222,14 @@ class HudRenderer(Widget):
     if icon is not self._chestnut_icon:
       self._chestnut_fade_time = rl.get_time()
       self._chestnut_icon = icon
-    visible = loading or rl.get_time() - self._chestnut_fade_time < SET_SPEED_PERSISTENCE
+    visible = loading or magenta or rl.get_time() - self._chestnut_fade_time < SET_SPEED_PERSISTENCE
     alpha = self._chestnut_alpha_filter.update(visible)
     if alpha < 1e-2:
       return
 
     pos = rl.Vector2(rect.x + rect.width - 10 - icon.width,
                      rect.y + rect.height - 14 - (self._txt_wheel.height + icon.height) / 2)
-    rl.draw_texture_ex(icon, pos, 0.0, 1.0, rl.Color(255, 255, 255, int(255 * opacity * alpha)))
+    rl.draw_texture_ex(icon, pos, 0.0, 1.0, rl.Color(*tint, int(255 * opacity * alpha)))
 
   @staticmethod
   def _big_model_driving() -> bool:
@@ -263,7 +273,9 @@ class HudRenderer(Widget):
     # color and draw: blue while the big model drives (Jetlink), white on the small one
     alpha = int(self._wheel_alpha_filter.x)
     if not self._show_wheel_critical and self._big_model_driving():
-      color = rl.Color(*BIG_MODEL_WHEEL_RGB, alpha)
+      # magenta with the path and lane lines when the switch is on, else qmpilot's blue
+      rgb = big_colors.TINT_RGB if big_colors.colors_on() else BIG_MODEL_WHEEL_RGB
+      color = rl.Color(*rgb, alpha)
     else:
       color = rl.Color(255, 255, 255, alpha)
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
