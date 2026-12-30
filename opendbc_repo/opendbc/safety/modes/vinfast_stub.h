@@ -27,3 +27,9 @@ const safety_hooks vinfast_vf6_hooks = {
   .rx = default_rx_hook,
   .tx = vinfast_stub_tx_hook,
 };
+
+const safety_hooks vinfast_vf8_an_hooks = {
+  .init = vinfast_stub_init,
+  .rx = default_rx_hook,
+  .tx = vinfast_stub_tx_hook,
+};

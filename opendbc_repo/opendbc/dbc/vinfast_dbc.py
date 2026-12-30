@@ -18,4 +18,7 @@ _spec.loader.exec_module(_mod)
 sys.modules.pop(_IMPL_STEM, None)
 
 def get(name: str) -> bytes | None:
+  if name == "vinfast_vf8_an":
+    from opendbc.car.vinfast import dbc_an
+    return dbc_an.get(name)
   return _mod.get(name)

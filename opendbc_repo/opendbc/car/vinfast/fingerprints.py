@@ -44,3 +44,6 @@ _mod.FINGERPRINTS.setdefault(CAR.VINFAST_VF8_PLUS, list(_mod.FINGERPRINTS[CAR.VI
 _mod.FW_VERSIONS.setdefault(CAR.VINFAST_VF8_PLUS, {})
 _mod.FINGERPRINTS.setdefault(CAR.VINFAST_VF8_ECO, deepcopy(_mod.FINGERPRINTS[CAR.VINFAST_VF8]))
 _mod.FW_VERSIONS.setdefault(CAR.VINFAST_VF8_ECO, deepcopy(_mod.FW_VERSIONS[CAR.VINFAST_VF8]))
+
+from opendbc.car.vinfast import vf8_an_host as _an
+_an.install_fingerprints(_mod, CAR)

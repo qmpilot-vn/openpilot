@@ -290,4 +290,6 @@ from opendbc.car.vinfast.long_gate import wrap_car_controller as _wrap_car_contr
 # Wrap the Python controller, not the packed class. The packed class never
 # updates the torque boost, and wrapping it left CarControllerImpl undefined
 # as soon as the Python class was published.
-_mod.CarController = _wrap_car_controller(CarController, __name__)
+from opendbc.car.vinfast import vf8_an_host as _an
+
+_mod.CarController = _wrap_car_controller(_an.dispatch_controller(CarController), __name__)

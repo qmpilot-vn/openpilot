@@ -99,7 +99,11 @@ class CarSpecificEvents:
       if self.CP.openpilotLongitudinalControl:
         if not CS.cruiseState.enabled and not CS.accFaulted:
           events.remove(EventName.buttonEnable)
-        if CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
+        # VF 8 All New keeps pcmCruise on, so create_common_events already added these.
+        # A second pcmDisable survives MADS' single remove() and drops lateral on braking.
+        if self.CP.pcmCruise:
+          pass
+        elif CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
           events.add(EventName.pcmEnable)
         elif not CS.cruiseState.enabled and not CS.accFaulted:
           events.add(EventName.pcmDisable)

@@ -65,18 +65,44 @@ std::vector<std::string> Panda::list(bool usb_only) {
 }
 
 void Panda::apply_canfd_restore() {
-  if (canfd_restore_bus_ < 0 || canfd_restore_data_kbps_ == 0) {
+  if (canfd_restore_data_kbps_ == 0) {
     return;
   }
-  set_can_speed_kbps((uint16_t)canfd_restore_bus_, canfd_restore_arb_kbps_);
-  set_data_speed_kbps((uint16_t)canfd_restore_bus_, canfd_restore_data_kbps_);
+  for (int i = 0; i < CANFD_RESTORE_MAX; i++) {
+    if (canfd_restore_buses_[i] < 0) {
+      continue;
+    }
+    set_can_speed_kbps((uint16_t)canfd_restore_buses_[i], canfd_restore_arb_kbps_);
+    set_data_speed_kbps((uint16_t)canfd_restore_buses_[i], canfd_restore_data_kbps_);
+  }
+}
+
+void Panda::clear_canfd_restore() {
+  for (int i = 0; i < CANFD_RESTORE_MAX; i++) {
+    canfd_restore_buses_[i] = -1;
+  }
+  canfd_restore_arb_kbps_ = 0;
+  canfd_restore_data_kbps_ = 0;
 }
 
 void Panda::set_canfd_restore(uint16_t bus, uint16_t arb_kbps, uint16_t data_kbps) {
-  const bool changed = canfd_restore_bus_ != (int)bus ||
+  int slot = -1;
+  for (int i = 0; i < CANFD_RESTORE_MAX; i++) {
+    if (canfd_restore_buses_[i] == (int)bus) {
+      slot = i;
+      break;
+    }
+    if ((slot < 0) && (canfd_restore_buses_[i] < 0)) {
+      slot = i;
+    }
+  }
+  if (slot < 0) {
+    return;
+  }
+  const bool changed = canfd_restore_buses_[slot] != (int)bus ||
                        canfd_restore_arb_kbps_ != arb_kbps ||
                        canfd_restore_data_kbps_ != data_kbps;
-  canfd_restore_bus_ = bus;
+  canfd_restore_buses_[slot] = bus;
   canfd_restore_arb_kbps_ = arb_kbps;
   canfd_restore_data_kbps_ = data_kbps;
   if (changed) {

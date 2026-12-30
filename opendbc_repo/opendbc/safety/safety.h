@@ -31,6 +31,7 @@
 #if defined(__has_include) && __has_include("opendbc/safety/modes/vinfast.h")
 #include "opendbc/safety/modes/vinfast.h"
 #include "opendbc/safety/modes/vinfast_vf6.h"
+#include "opendbc/safety/modes/vinfast_vf8_an.h"
 #else
 #include "opendbc/safety/modes/vinfast_stub.h"
 #endif
@@ -422,6 +423,7 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
     {SAFETY_HYUNDAI_CANFD, &hyundai_canfd_hooks},
     {SAFETY_VINFAST, &vinfast_hooks},
     {SAFETY_VINFAST_VF6, &vinfast_vf6_hooks},
+    {SAFETY_VINFAST_VF8_AN, &vinfast_vf8_an_hooks},
 #ifdef ALLOW_DEBUG
     {SAFETY_CHRYSLER_CUSW, &chrysler_cusw_hooks},
     {SAFETY_PSA, &psa_hooks},

@@ -3962,6 +3962,16 @@
     ],
     "package": "All"
   },
+  "VinFast VF 8 All New 2026": {
+    "platform": "VINFAST_VF8_AN",
+    "make": "VinFast",
+    "brand": "vinfast",
+    "model": "VF 8 All New",
+    "year": [
+      "2026"
+    ],
+    "package": "All"
+  },
   "VinFast VF9 2023-24": {
     "platform": "VINFAST_VF9",
     "make": "VinFast",

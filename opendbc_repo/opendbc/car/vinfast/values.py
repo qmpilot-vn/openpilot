@@ -151,3 +151,7 @@ if _orig_mrr_half is not None:
     return _orig_mrr_half(fingerprint)
 
   _mod.mrr_half_width = _mrr_half_width
+
+# VF 8 All New 2026 (packed in vf8_an_host).
+from opendbc.car.vinfast import vf8_an_host as _an
+_an.install_values(_mod)
