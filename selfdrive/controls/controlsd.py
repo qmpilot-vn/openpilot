@@ -23,6 +23,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.radar_path_nudge import RadarPathNudge, lanes_from_model
+from openpilot.selfdrive.controls.lib.vf_stop_straight import StopStraight
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
@@ -91,6 +92,7 @@ class Controls(ControlsExt, ModelStateBase):
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.lane_centering = LaneCenteringController()
+    self.stop_straight = StopStraight() if self.CP.brand == "vinfast" else None
 
     # Chestnut owns the big driving model when present; fall back to the on-device bundle.
     # The big model takes staging's winding/sharp curve even when its short name
@@ -269,6 +271,14 @@ class Controls(ControlsExt, ModelStateBase):
           lanes=lanes_from_model(model_v2) if self.radar_nudge.infocan else None,
         )
       new_desired_curvature = new_desired_curvature + radar_nudge_kappa
+
+    if self.stop_straight is not None:
+      pos = model_v2.position
+      new_desired_curvature = self.stop_straight.update(
+        new_desired_curvature, CS.vEgo, CS.aEgo, CS.standstill, CC.latActive,
+        blinker=bool(CS.leftBlinker or CS.rightBlinker), steering_pressed=bool(CS.steeringPressed),
+        path_x=pos.x, path_y=pos.y,
+      )
 
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
 

@@ -20,6 +20,7 @@
 #include "common/timing.h"
 #include "common/util.h"
 #include "system/hardware/hw.h"
+#include "common/params.h"
 
 // -- Multi-panda conventions --
 // Ordering:
@@ -121,6 +122,17 @@ Panda *connect(std::string serial="", uint32_t index=0) {
 
   for (int i = 0; i < PANDA_BUS_CNT; i++) {
     panda->set_can_fd_auto(i, true);
+  }
+
+  // VF 8 All New chassis/camera/infocan are CAN-FD. Pin 500/2000 before card waits for CAN.
+  {
+    Params params;
+    const std::string bundle = params.get("CarPlatformBundle");
+    if (bundle.find("VINFAST_VF8_AN") != std::string::npos) {
+      for (uint16_t bus = 0; bus < 3; bus++) {
+        panda->set_canfd_restore(bus, 500, 2000);
+      }
+    }
   }
 
   bool is_supported_panda = std::find(SUPPORTED_PANDA_TYPES.begin(), SUPPORTED_PANDA_TYPES.end(), panda->hw_type) != SUPPORTED_PANDA_TYPES.end();

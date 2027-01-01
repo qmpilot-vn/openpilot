@@ -46,7 +46,8 @@ struct can_frame {
 class Panda {
 private:
   std::unique_ptr<PandaCommsHandle> handle;
-  int canfd_restore_bus_ = -1;
+  static constexpr int CANFD_RESTORE_MAX = 3;
+  int canfd_restore_buses_[CANFD_RESTORE_MAX] = {-1, -1, -1};
   uint16_t canfd_restore_arb_kbps_ = 0;
   uint16_t canfd_restore_data_kbps_ = 0;
   void apply_canfd_restore();
@@ -87,6 +88,7 @@ public:
   void set_data_speed_kbps(uint16_t bus, uint16_t speed);
   // Re-apply after set_safety_model — firmware can_init_all drops data bitrate.
   void set_canfd_restore(uint16_t bus, uint16_t arb_kbps, uint16_t data_kbps);
+  void clear_canfd_restore();
   void set_canfd_non_iso(uint16_t bus, bool non_iso);
   void can_send(const capnp::List<cereal::CanData>::Reader &can_data_list);
   bool can_receive(std::vector<can_frame>& out_vec);

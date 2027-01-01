@@ -72,6 +72,11 @@ function launch {
 
   # submodule package symlink so `import jetlink` works on device
   ln -sfn jetlink_repo/jetlink jetlink
+  # with the link on, the comma never runs off the host's USB-C port from boot
+  # (the owner starts ~20 s later); a Wi-Fi dial file leaves the port alone
+  if [ -f /AGNOS ]; then
+    sudo -n bash jetlink/comma/jetlink-root.sh boot /data/params/d/JetlinkLink &
+  fi
 
   # hardware specific init
   if [ -f /AGNOS ]; then
@@ -85,6 +90,10 @@ function launch {
   cd system/manager
   if [ ! -f $DIR/prebuilt ]; then
     ./build.py
+  elif [ "$DIR/cereal/services.h" -nt "$DIR/system/loggerd/loggerd" ]; then
+    # prebuilt trees still need loggerd when a new cereal service is added
+    echo "rebuilding loggerd (services.h newer than binary)"
+    (cd "$DIR" && scons -j4 system/loggerd/loggerd) || echo "loggerd rebuild failed"
   fi
   ./manager.py
 

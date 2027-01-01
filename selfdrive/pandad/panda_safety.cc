@@ -7,6 +7,7 @@
 // Matches opendbc.car.vinfast.values.VinFastFlags (Honda/Hyundai style).
 static constexpr uint32_t VINFAST_FLAG_RADAR_CANFD = 1U;
 static constexpr uint32_t VINFAST_FLAG_RADAR_CANFD_SECOND = 2U;
+static constexpr uint32_t VINFAST_FLAG_CHASSIS_CANFD = 4U;
 static constexpr uint16_t VINFAST_RADAR_BUS = 1;
 static constexpr uint16_t VINFAST_RADAR_ARB_KBPS = 500;
 static constexpr uint16_t VINFAST_RADAR_DATA_KBPS = 2000;
@@ -26,6 +27,17 @@ static void apply_vinfast_radar_canfd(const std::vector<Panda *> &pandas,
   }
   const uint32_t flags = cp.getFlags();
   const std::string fp = cp.getCarFingerprint().cStr();
+  pandas[0]->clear_canfd_restore();
+  if (pandas.size() > 1) {
+    pandas[1]->clear_canfd_restore();
+  }
+  // VF 8 All New: chassis, infocan and camera are CAN-FD. Do not treat it as classic VF8 radar.
+  if ((fp == "VINFAST_VF8_AN") || (flags & VINFAST_FLAG_CHASSIS_CANFD)) {
+    for (uint16_t bus = 0; bus < 3; bus++) {
+      pandas[0]->set_canfd_restore(bus, VINFAST_RADAR_ARB_KBPS, VINFAST_RADAR_DATA_KBPS);
+    }
+    return;
+  }
   const bool src1 = (flags & VINFAST_FLAG_RADAR_CANFD) || fp.rfind("VINFAST_VF", 0) == 0;
   const bool src5 = (flags & VINFAST_FLAG_RADAR_CANFD_SECOND) ||
                     fp.rfind("VINFAST_VF6", 0) == 0 || fp.rfind("VINFAST_VF7", 0) == 0;
@@ -71,7 +83,15 @@ void PandaSafety::applySafetyToPandas(const cereal::CarParams::Reader &car_param
     cached_safety_.resize(pandas_.size());
   }
 
-  apply_vinfast_radar_canfd(pandas_, car_params);
+  // Runs every tick. Clearing and re-adding the restore list re-inits every CAN
+  // core each time, so only do it when the safety config is about to be applied.
+  bool safety_pending = false;
+  for (const auto &c : cached_safety_) {
+    safety_pending |= !c.valid;
+  }
+  if (safety_pending) {
+    apply_vinfast_radar_canfd(pandas_, car_params);
+  }
 
   auto safety_configs = car_params.getSafetyConfigs();
   uint16_t alternative_experience = car_params.getAlternativeExperience();
@@ -210,6 +230,15 @@ void PandaSafety::setSafetyMode(const std::vector<std::string> &params_string) {
 }
 
 void PandaSafety::applyCanFdFromStoredParams() {
+  // The selected VF 8 All New wins over CarParams left by a previous car (e.g. VF9),
+  // which would otherwise drop CAN-FD on the chassis and camera buses.
+  if (!pandas_.empty() && (params_.get("CarPlatformBundle").find("VINFAST_VF8_AN") != std::string::npos)) {
+    for (uint16_t bus = 0; bus < 3; bus++) {
+      pandas_[0]->set_canfd_restore(bus, VINFAST_RADAR_ARB_KBPS, VINFAST_RADAR_DATA_KBPS);
+    }
+    return;
+  }
+
   for (const char *key : {"CarParams", "CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute"}) {
     if (apply_vinfast_radar_canfd_blob(pandas_, params_.get(key))) {
       return;

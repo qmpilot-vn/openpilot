@@ -35,6 +35,7 @@ class SignalType:
   TESLA_CHECKSUM = 11
   PSA_CHECKSUM = 12
   VOLKSWAGEN_MLB_CHECKSUM = 13
+  VINFAST_CHECKSUM = 14
 
 
 @dataclass
@@ -268,7 +269,14 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
     return ChecksumState(8, -1, 0, -1, True, SignalType.TESLA_CHECKSUM, tesla_checksum, tesla_setup_signal)
   elif dbc_name.startswith("psa_"):
     return ChecksumState(4, 4, 7, 3, False, SignalType.PSA_CHECKSUM, psa_checksum)
+  elif dbc_name == "vinfast_vf8_an":
+    return ChecksumState(8, 4, 7, 3, False, SignalType.VINFAST_CHECKSUM, vinfast_an_checksum)
   return None
+
+
+def vinfast_an_checksum(address: int, sig, d: bytearray) -> int:
+  from opendbc.car.vinfast.vinfastcan import vinfast_checksum
+  return vinfast_checksum(bytes(d))
 
 
 def set_signal_type(sig: Signal, chk: ChecksumState | None, dbc_name: str, line_num: int) -> None:
@@ -279,5 +287,5 @@ def set_signal_type(sig: Signal, chk: ChecksumState | None, dbc_name: str, line_
     if sig.name == "CHECKSUM":
       sig.type = chk.checksum_type
       sig.calc_checksum = chk.calc_checksum
-    elif sig.name == "COUNTER":
+    elif sig.name == "COUNTER" or (dbc_name == "vinfast_vf8_an" and sig.name == "ALIVE_COUNTER"):
       sig.type = SignalType.COUNTER

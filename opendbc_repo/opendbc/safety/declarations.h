@@ -36,6 +36,7 @@
 #define SAFETY_VOLKSWAGEN_MEB 34U
 #define SAFETY_VINFAST 35U
 #define SAFETY_VINFAST_VF6 36U
+#define SAFETY_VINFAST_VF8_AN 37U
 
 #define GET_BIT(msg, b) ((bool)!!(((msg)->data[((b) / 8U)] >> ((b) % 8U)) & 0x1U))
 #define GET_FLAG(value, mask) (((value) & (mask)) == (mask))
@@ -351,4 +352,5 @@ extern const safety_hooks volkswagen_pq_hooks;
 extern const safety_hooks rivian_hooks;
 extern const safety_hooks vinfast_hooks;
 extern const safety_hooks vinfast_vf6_hooks;
+extern const safety_hooks vinfast_vf8_an_hooks;
 extern const safety_hooks psa_hooks;

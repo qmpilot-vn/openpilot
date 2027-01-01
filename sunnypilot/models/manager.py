@@ -19,7 +19,7 @@ from openpilot.system.hardware.hw import Paths
 from cereal import messaging, custom
 from openpilot.selfdrive.modeld.helpers import chestnut_present
 from openpilot.sunnypilot.models.fetcher import ModelFetcher
-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_CHESTNUT, ACTIVE_BUNDLE_QCOM, get_active_bundle, validate_active_bundle, verify_file
+from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_CHESTNUT, ACTIVE_BUNDLE_QCOM, _bundle_is_valid_locally, get_active_bundle, validate_active_bundle, verify_file
 from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL_REF, DEFAULT_MODEL_REF
 
 # aiohttp's default total timeout is 5 minutes. A 45 MB chunk on this link
@@ -27,9 +27,7 @@ from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL_REF, DEFAUL
 # and the manager started the older default model from zero.
 _DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=180)
 
-# Prefer the newest published SPTGPLN1 chestnut build (ETCW, Nov 21).
-# Fall back to Cinque Terre V2 fused (still on HF) if the plain merge did not land.
-_PREFERRED_BIG_MODEL_REF = "f50b5f1923deb9cd553b91dfac8f52ffa9c3420b"
+# Cinque Terre V2 stays selected. Do not auto-switch to ETCW (ED).
 _FALLBACK_FUSED_BIG_MODEL_REF = "37bfa1413edcdc2e8844984b83727c33f81d8f46"
 
 
@@ -220,9 +218,11 @@ class ModelManagerSP:
 
     except Exception as e:
       cloudlog.error(f"Error downloading {filename}: {str(e)}")
-      for f in [full_path] + [p for p in (os.path.join(destination_path, f) for f in os.listdir(destination_path)) if filename in p]:
-        if os.path.isfile(f) and os.path.getsize(f) != CHUNK_SIZE:
-          os.remove(f)
+      # Keep finished chunks and the manifest. The last chunk is smaller than
+      # CHUNK_SIZE, and deleting it forced a fresh download on the next boot.
+      part_path = f"{full_path}.part"
+      if os.path.isfile(part_path):
+        os.remove(part_path)
       artifact.downloadProgress.status = custom.ModelManagerSP.DownloadStatus.failed
       artifact.downloadProgress.eta = 0
       self._sync_artifact_progress(artifact)
@@ -309,15 +309,11 @@ class ModelManagerSP:
             if match is not None:
               self.params.put("ModelManager_DownloadIndex", int(match.index))
           elif chestnut_present() and get_active_bundle(self.params, chestnut=True) is None:
-            match = None
-            for ref in (_PREFERRED_BIG_MODEL_REF, _FALLBACK_FUSED_BIG_MODEL_REF, DEFAULT_BIG_MODEL_REF):
-              match = next((bundle for bundle in big_models if bundle.ref == ref), None)
-              if match is not None:
-                break
-            if match is None and big_models:
-              # Newest merged SPTGPLN1 entries keep the highest catalog index.
-              match = max(big_models, key=lambda bundle: int(bundle.index))
-            if match is not None:
+            match = next((bundle for bundle in big_models if bundle.ref == _FALLBACK_FUSED_BIG_MODEL_REF), None)
+            if match is not None and _bundle_is_valid_locally(match):
+              self.params.put(ACTIVE_BUNDLE_CHESTNUT, match.to_dict(), block=True)
+              cloudlog.warning(f"restored on-disk chestnut model {match.displayName}")
+            elif match is not None:
               cloudlog.warning(f"auto-selecting chestnut model {match.displayName} ({match.ref[:12]})")
               self.params.put("ModelManager_DownloadIndex", int(match.index))
 

@@ -93,10 +93,19 @@ class CarSpecificEvents:
     elif self.CP.brand == 'vinfast':
       # OP longitudinal: pcmCruise=False → create_common_events pcm_enable is always False,
       # so stock ACC rising edge never becomes pcmEnable unless we add it here (Honda-style).
+      # Never let buttonEnable engage or hold OP longitudinal while stock SCAM is not Active
+      # (mode 4): transmitting 0x32D mode=4 + accel>0 while SCAM is Standby winds up IDB/VCU
+      # and causes a violent surge the instant SCAM transitions 3 -> 4.
       if self.CP.openpilotLongitudinalControl:
-        if CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
+        if not CS.cruiseState.enabled and not CS.accFaulted:
+          events.remove(EventName.buttonEnable)
+        # VF 8 All New keeps pcmCruise on, so create_common_events already added these.
+        # A second pcmDisable survives MADS' single remove() and drops lateral on braking.
+        if self.CP.pcmCruise:
+          pass
+        elif CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
           events.add(EventName.pcmEnable)
-        elif not CS.cruiseState.enabled and CS_prev.cruiseState.enabled and not CS.accFaulted:
+        elif not CS.cruiseState.enabled and not CS.accFaulted:
           events.add(EventName.pcmDisable)
 
     return events

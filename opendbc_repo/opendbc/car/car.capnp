@@ -643,6 +643,7 @@ struct CarParams {
     volkswagenMeb @34;
     vinfast @35;
     vinfastVf6 @36;
+    vinfastVf8An @37;
   }
 
   enum SteerControlType {

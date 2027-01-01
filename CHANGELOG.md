@@ -1,3 +1,16 @@
+qmpilot 2027.01.02-01 (2027-01-02)
+========================
+* Đưa VF 8 All New 2026 và bộ chọn small/big model từ vf-staging-c4 sang tai.
+* Panda và pandad nhận CAN-FD của VF 8 All New.
+* VF8/VF9 trên tai giữ mặc định qmpilot tự giữ tốc độ cài đặt, giống staging.
+* Giữ tinh chỉnh riêng của tai: chuyển làn 20 km/h, giám sát tài xế nới, góc lái 90° với hệ số mô-men 0.9, chestnut giữ big model.
+
+qmpilot 2026.12.31-01 (2026-12-31)
+========================
+* Đưa các bản release từ 2026.12.19 đến 2026.12.26-02 sang vf-release-c4-tai: modeld_v2, jetlink API 4, giao diện qmpilot, long_gate, radar V2, dừng giữ lái thẳng, launch và limo stop.
+* Giữ tinh chỉnh riêng của tai: chuyển làn từ 20 km/h, giám sát tài xế nới, tốc độ experimental 20 km/h, góc lái 90° với hệ số mô-men 0.9, chestnut giữ big model, và hàng rào clearAll của params.
+* Không chạy USB boot chestnut lúc khởi động.
+
 sunnypilot Version 2026.002.000 (2026-xx-xx)
 ========================
 

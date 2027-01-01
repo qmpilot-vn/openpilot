@@ -4,14 +4,15 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-import os
 import re
 import time
 import pyray as rl
 
 from cereal import custom
-from openpilot.sunnypilot.models.default_model import DEFAULT_MODEL
 from openpilot.common.constants import CV
+from openpilot.selfdrive.ui.sunnypilot.model_info import (ACTIVE_BUNDLE_KEYS, active_source, bundles_for_source,
+                                                           default_model_name, get_selected_bundle, model_cache_size_mb,
+                                                           refresh_model_list, selected_name)
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.application import gui_app
@@ -20,7 +21,6 @@ from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDial
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.toggle import ON_COLOR
 
-from openpilot.sunnypilot.models.runners.constants import CUSTOM_MODEL_PATH
 from openpilot.system.ui.sunnypilot.lib.styles import style
 from openpilot.system.ui.sunnypilot.lib.utils import NoElideButtonAction
 from openpilot.selfdrive.ui.sunnypilot.accelerator_link import LINK_MODES, LINK_PARAM, LINK_MODE_TITLES, link_mode, link_status, link_toggle_meaningful
@@ -39,6 +39,7 @@ class ModelsLayout(Widget):
     self.download_status = None
     self.prev_download_status = None
     self.model_dialog = None
+    self._selection_source = None
     self.last_cache_calc_time = 0
 
     self._initialize_items()
@@ -50,11 +51,18 @@ class ModelsLayout(Widget):
     self._scroller = Scroller(self.items, line_separator=True, spacing=0)
 
   def _initialize_items(self):
-    self.current_model_item = ListItemSP(
-      title=tr("Current Model"),
+    self.small_model_item = ListItemSP(
+      title=tr("Small Model"),
       description="",
       action_item=NoElideButtonAction(tr("SELECT")),
-      callback=self._handle_current_model_clicked
+      callback=lambda: self._open_source_dialog("qcom")
+    )
+
+    self.big_model_item = ListItemSP(
+      title=tr("Big Model"),
+      description="",
+      action_item=NoElideButtonAction(tr("SELECT")),
+      callback=lambda: self._open_source_dialog("chestnut")
     )
 
     self.supercombo_label = progress_item(tr("Driving Model"))
@@ -64,7 +72,7 @@ class ModelsLayout(Widget):
     self.on_policy_label = progress_item(tr("On-Policy Model"))
 
     self.refresh_item = button_item(tr("Refresh Model List"), tr("REFRESH"), "",
-                                    lambda: (ui_state.params.put("ModelManager_LastSyncTime", 0),
+                                    lambda: (refresh_model_list(),
                                              gui_app.push_widget(alert_dialog(tr("Fetching Latest Models")))))
 
     self.clear_cache_item = ListItemSP(
@@ -100,7 +108,7 @@ class ModelsLayout(Widget):
       buttons=[lambda m=m: tr(LINK_MODE_TITLES[m]) for m in LINK_MODES],
       param=LINK_PARAM, button_width=300, inline=False)
 
-    self.items = [self.current_model_item, self.accelerator_link_item, self.cancel_download_item, self.supercombo_label, self.vision_label,
+    self.items = [self.small_model_item, self.big_model_item, self.accelerator_link_item, self.cancel_download_item, self.supercombo_label, self.vision_label,
                   self.policy_label, self.off_policy_label, self.on_policy_label, self.refresh_item, self.clear_cache_item, self.lane_turn_desire_toggle,
                   self.lane_turn_value_control, self.lagd_toggle, self.delay_control]
 
@@ -121,10 +129,7 @@ class ModelsLayout(Widget):
 
   @staticmethod
   def calculate_cache_size():
-    cache_size = 0.0
-    if os.path.exists(CUSTOM_MODEL_PATH):
-      cache_size = sum(os.path.getsize(os.path.join(CUSTOM_MODEL_PATH, file)) for file in os.listdir(CUSTOM_MODEL_PATH)) / (1024**2)
-    return cache_size
+    return model_cache_size_mb()
 
   def _clear_cache(self):
     def _callback(response):
@@ -196,12 +201,15 @@ class ModelsLayout(Widget):
     if result != DialogResult.CONFIRM:
       return
     selected_ref = self.model_dialog.selection_ref
+    source = self._selection_source
     if selected_ref == "Default":
-      ui_state.params.remove("ModelManager_ActiveBundle")
-      self._show_reset_params_dialog()
-    elif selected_bundle := next((bundle for bundle in self.model_manager.availableBundles if bundle.ref == selected_ref), None):
+      if source in ACTIVE_BUNDLE_KEYS:
+        ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
+        self._show_reset_params_dialog()
+    elif selected_bundle := next((bundle for bundle in bundles_for_source(source) if bundle.ref == selected_ref), None):
       ui_state.params.put("ModelManager_DownloadIndex", selected_bundle.index)
-      if self.model_manager.activeBundle and selected_bundle.generation != self.model_manager.activeBundle.generation:
+      slot_bundle = get_selected_bundle(ui_state.params, source)
+      if slot_bundle and selected_bundle.generation != slot_bundle.generation:
         self._show_reset_params_dialog()
     self.model_dialog = None
 
@@ -209,13 +217,14 @@ class ModelsLayout(Widget):
   def _bundle_to_node(bundle):
     return TreeNode(bundle.ref, {'display_name': bundle.displayName, 'short_name': bundle.internalName})
 
-  def _get_folders(self, favorites):
-    bundles = self.model_manager.availableBundles
+  def _get_folders(self, favorites, source=None):
+    source = source or self._selection_source or "qcom"
+    bundles = bundles_for_source(source)
     folders = {}
     for bundle in bundles:
       folders.setdefault(next((ov_ride.value for ov_ride in bundle.overrides if ov_ride.key == "folder"), ""), []).append(bundle)
 
-    folders_list = [TreeFolder("", [TreeNode("Default", {'display_name': f"{DEFAULT_MODEL} (Default)", 'short_name': "Default"})])]
+    folders_list = [TreeFolder("", [TreeNode("Default", {'display_name': default_model_name(source), 'short_name': "Default"})])]
     for folder, folder_bundles in sorted(folders.items(), key=lambda x: max((bundle.index for bundle in x[1]), default=-1), reverse=True):
       folder_bundles.sort(key=lambda bundle: bundle.index, reverse=True)
       name = folder + (f" - (Updated: {m.group(1)})" if folder_bundles and (m := re.search(r'\(([^)]*)\)[^(]*$', folder_bundles[0].displayName)) else "")
@@ -225,14 +234,18 @@ class ModelsLayout(Widget):
       folders_list.insert(1, TreeFolder("Favorites", [self._bundle_to_node(bundle) for bundle in fav_bundles]))
     return folders_list
 
-  def _handle_current_model_clicked(self):
+  def _open_source_dialog(self, source):
+    self._selection_source = source
     favs = ui_state.params.get("ModelManager_Favs")
     favorites = set(favs.split(';')) if favs else set()
-    folders_list = self._get_folders(favorites)
-
-    active_ref = self.model_manager.activeBundle.ref if self.model_manager.activeBundle else "Default"
+    folders_list = self._get_folders(favorites, source)
+    if len(folders_list) <= 1:
+      gui_app.push_widget(alert_dialog(tr("No models are available for this hardware yet. Connect to the internet and refresh the model list.")))
+      return
+    bundle = get_selected_bundle(ui_state.params, source)
+    active_ref = bundle.ref if bundle else "Default"
     self.model_dialog = TreeOptionDialog(tr("Select a Model"), folders_list, active_ref, "ModelManager_Favs",
-                                         get_folders_fn=self._get_folders, on_exit=self._on_model_selected)
+                                         get_folders_fn=lambda favs: self._get_folders(favs, source), on_exit=self._on_model_selected)
     gui_app.push_widget(self.model_dialog)
 
   def _update_state(self):
@@ -257,15 +270,22 @@ class ModelsLayout(Widget):
     self.accelerator_link_item.set_description(f"{desc} {status}".strip())
     self.model_manager = ui_state.sm["modelManagerSP"]
     self._handle_bundle_download_progress()
-    active_name = self.model_manager.activeBundle.internalName if self.model_manager and self.model_manager.activeBundle.ref else f"{DEFAULT_MODEL} (Default)"
-    self.current_model_item.action_item.set_value(active_name)
+    carry_source = active_source()
+    for item, source in ((self.small_model_item, "qcom"), (self.big_model_item, "chestnut")):
+      name = selected_name(source)
+      item.action_item.set_value(name)
+      if source == carry_source:
+        item.set_description(tr("active"))
+      else:
+        item.set_description("")
 
     if not ui_state.is_offroad():
-      self.current_model_item.action_item.set_enabled(False)
-      self.current_model_item.set_description(tr("Only available when vehicle is off, or always offroad mode is on"))
+      self.small_model_item.action_item.set_enabled(False)
+      self.big_model_item.action_item.set_enabled(False)
+      self.small_model_item.set_description(tr("Only available when vehicle is off, or always offroad mode is on"))
     else:
-      self.current_model_item.action_item.set_enabled(True)
-      self.current_model_item.set_description("")
+      self.small_model_item.action_item.set_enabled(True)
+      self.big_model_item.action_item.set_enabled(True)
 
   def _render(self, rect):
     self._scroller.render(rect)

@@ -159,7 +159,7 @@ class AdaptiveTorque:
     return self.boost
 
 
-def apply_boost(factor: float, boost: float) -> float:
+def apply_boost(factor: float, boost: float, car_fingerprint=None) -> float:
   if boost <= 0.0:
     return factor
   return max(factor, min(factor + boost, BOOST_MAX_FACTOR))
